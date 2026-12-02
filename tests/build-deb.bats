@@ -52,6 +52,7 @@ deb() { echo "$WORK/out/gleanvolt-plugin-fixture_${VERSION:-1.2.3}_amd64.deb"; }
   [ "$status" -eq 0 ]
   [ -z "$(dpkg-deb -f "$(deb)" Provides)" ]
   [ -z "$(dpkg-deb -f "$(deb)" Conflicts)" ]
+  [ -z "$(dpkg-deb -f "$(deb)" Replaces)" ]
 }
 
 @test "contents_paths" {
@@ -83,7 +84,8 @@ deb() { echo "$WORK/out/gleanvolt-plugin-fixture_${VERSION:-1.2.3}_amd64.deb"; }
     echo "$unit" | grep -qxF "$l" || { echo "missing $l"; false; }
   done
   ! echo "$unit" | grep -qF '${'
-  envline=$(echo "$unit" | grep -n '^EnvironmentFile=-/etc/' | cut -d: -f1)
+  [ "$(echo "$unit" | grep -n '^EnvironmentFile=-/etc/.*page-url.env' | cut -d: -f1)" -lt "$(echo "$unit" | grep -n '^EnvironmentFile=-/etc/.*plugin.env' | cut -d: -f1)" ]
+  envline=$(echo "$unit" | grep -n '^EnvironmentFile=-/etc/.*/plugin.env' | cut -d: -f1)
   lastenv=$(echo "$unit" | grep -n '^Environment=' | tail -n1 | cut -d: -f1)
   [ -n "$envline" ] && [ "$envline" -gt "$lastenv" ]
 }

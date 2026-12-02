@@ -11,6 +11,10 @@ name="gleanvolt-plugin-${PLUGIN_NAME}"
 port="${PLUGIN_PORT}"
 env_file="${PLUGIN_ENV_FILE:-/etc/$name/plugin.env}"
 data_dir="${PLUGIN_DATA_DIR:-/var/lib/$name}"
+page_file="${PLUGIN_PAGE_URL_FILE:-/etc/$name/page-url.env}"
+removed_marker="${PLUGIN_REMOVED_MARKER:-$data_dir/.removed}"
+restart_marker="${PLUGIN_RESTART_MARKER:-/run/$name.restart-after-upgrade}"
+systemd_dir="${PLUGIN_SYSTEMD_DIR:-/run/systemd/system}"
 
 # The overrides exist for the tests, which run this as an ordinary user.
 if [ -z "${PLUGIN_SKIP_USERADD:-}" ]; then
@@ -30,10 +34,11 @@ if [ -z "${PLUGIN_SKIP_USERADD:-}" ]; then
     fi
 fi
 
-# Where this plugin's page can be reached, for Gleanvolt to link to. Written only on a first install
-# and only while the line is still commented: an owner-set address is never touched.
+# Where this plugin's page can be reached, for Gleanvolt to link to. Detected on a first install into
+# a file of its own, never into plugin.env: that is a conffile, and a maintainer script must not change
+# one. A PageUrl the owner sets in plugin.env is read after this file and wins.
 page_url=""
-if [ -z "$old_version" ] && [ -f "$env_file" ] && grep -q '^# Gleanvolt__PageUrl=' "$env_file"; then
+if [ -z "$old_version" ] && [ ! -e "$page_file" ]; then
     if systemctl is-active --quiet avahi-daemon 2>/dev/null; then
         host=$(hostname 2>/dev/null || true)
         [ -n "$host" ] && page_url="http://$host.local:$port/"
@@ -43,22 +48,33 @@ if [ -z "$old_version" ] && [ -f "$env_file" ] && grep -q '^# Gleanvolt__PageUrl
         [ -n "$ip" ] && page_url="http://$ip:$port/"
     fi
     if [ -n "$page_url" ]; then
-        tmp=$(mktemp "$env_file.XXXXXX")
-        sed "s|^# Gleanvolt__PageUrl=.*|Gleanvolt__PageUrl=$page_url|" "$env_file" >"$tmp"
-        cat "$tmp" >"$env_file"
-        rm -f "$tmp"
+        echo "Gleanvolt__PageUrl=$page_url" >"$page_file"
+        chmod 0640 "$page_file"
+        [ -z "${PLUGIN_SKIP_USERADD:-}" ] && chgrp "$name" "$page_file"
     else
         echo "Could not work out this machine's address: set Gleanvolt__PageUrl in $env_file."
     fi
+elif [ -f "$page_file" ]; then
+    page_url=$(sed -n 's/^Gleanvolt__PageUrl=//p' "$page_file" | tail -n 1)
 fi
 
 if [ -z "${PLUGIN_SKIP_SYSTEMCTL:-}" ]; then
-    if [ -d /run/systemd/system ]; then
+    if [ -d "$systemd_dir" ]; then
         systemctl daemon-reload
-        systemctl enable "$name.service"
-        # A first install starts it; an upgrade restarts it. A service that will not start is the
-        # owner's to fix, not a broken package.
-        if ! systemctl restart "$name.service"; then
+        if [ -z "$old_version" ] || [ -e "$removed_marker" ]; then
+            # A first install, or the first since `apt remove` (dpkg still passes the old version
+            # then): enabled and started.
+            rm -f "$removed_marker"
+            systemctl enable "$name.service"
+            start=start
+        elif [ -e "$restart_marker" ]; then
+            # An upgrade of a service that was running: prerm stopped it and left this marker. One
+            # that was deliberately stopped left none and stays stopped.
+            rm -f "$restart_marker"
+            start=restart
+        fi
+        # A service that will not start is the owner's to fix, not a broken package.
+        if [ -n "${start:-}" ] && ! systemctl "$start" "$name.service"; then
             echo "WARNING: $name did not start. See: journalctl -u $name -e" >&2
         fi
     else

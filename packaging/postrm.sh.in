@@ -11,6 +11,7 @@ case "$1" in
         ;;
     purge)
         rm -rf "/var/lib/${name:?}" "/etc/${name:?}"
+        rm -f "/run/$name.restart-after-upgrade"
         if getent passwd "$name" >/dev/null; then
             userdel "$name" || true
         fi

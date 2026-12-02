@@ -26,7 +26,9 @@ Environment=DOTNET_EnableDiagnostics=0
 Environment=Urls=http://0.0.0.0:${PLUGIN_PORT}
 Environment=DataDirectory=/var/lib/gleanvolt-plugin-${PLUGIN_NAME}
 
-# The owner's settings. Read after the lines above, so anything here wins.
+# The address detected at install, then the owner's settings. Each is read after the lines above it,
+# so a PageUrl set in plugin.env wins.
+EnvironmentFile=-/etc/gleanvolt-plugin-${PLUGIN_NAME}/page-url.env
 EnvironmentFile=-/etc/gleanvolt-plugin-${PLUGIN_NAME}/plugin.env
 
 ExecStart=/opt/gleanvolt-plugin-${PLUGIN_NAME}/Gleanvolt.Plugin.${PLUGIN_PROJECT}
