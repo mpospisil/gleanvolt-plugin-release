@@ -191,7 +191,8 @@ jobs:
           mkdir -p stage dist
           cp -a "publish/$RID" "stage/$RID"
           cp LICENSE THIRD-PARTY-NOTICES.md "${NAME}/README.md" "stage/$RID/"
-          echo "ZIP=gleanvolt-plugin-${NAME}-${VERSION}-${RID}.zip" >> "$GITHUB_ENV"
+          # Not ZIP: Info-ZIP's zip reads $ZIP as default options.
+          echo "ZIP_NAME=gleanvolt-plugin-${NAME}-${VERSION}-${RID}.zip" >> "$GITHUB_ENV"
 
       # `zip` records the Unix permission bits, and the executable bit is the difference between a download that runs
       # and "Permission denied". Windows has no such bit and no `zip`; Compress-Archive is always there.
@@ -200,14 +201,14 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v zip >/dev/null || ! command -v unzip >/dev/null; then sudo apt-get install -y -qq zip unzip; fi
-          (cd stage && zip -qr "../dist/${ZIP}" "$RID")
+          (cd stage && zip -qr "../dist/${ZIP_NAME}" "$RID")
           ls -l dist
       - name: Zip it (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Compress-Archive -Path "stage/$env:RID" -DestinationPath "dist/$env:ZIP"
+          Compress-Archive -Path "stage/$env:RID" -DestinationPath "dist/$env:ZIP_NAME"
           Get-ChildItem dist
 
       # From the zip rather than from publish/: what a user downloads is the archive, so the archive is what is
@@ -216,13 +217,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          unzip -q "dist/${ZIP}" -d unpacked
+          unzip -q "dist/${ZIP_NAME}" -d unpacked
           [ -x "unpacked/$RID/Gleanvolt.Plugin.${PROJECT}" ] \
             || { echo "::error::Gleanvolt.Plugin.${PROJECT} is not executable after unzipping"; exit 1; }
       - name: Unpack the zip (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Expand-Archive -Path "dist/$env:ZIP" -DestinationPath unpacked
+        run: Expand-Archive -Path "dist/$env:ZIP_NAME" -DestinationPath unpacked
 
       # Pointed at no Gleanvolt and a temporary data directory, it must stay up and answer GET / with 200.
       - name: Smoke start
