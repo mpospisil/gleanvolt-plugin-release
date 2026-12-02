@@ -32,15 +32,7 @@ jobs:
       - name: Install bats
         run: sudo apt-get update && sudo apt-get install -y bats
       - name: Install nfpm
-        env:
-          NFPM_VERSION: 2.49.0
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/nfpm.tar.gz" \
-            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
-          mkdir "$RUNNER_TEMP/nfpm"
-          tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/nfpm" nfpm
-          sudo install "$RUNNER_TEMP/nfpm/nfpm" /usr/local/bin/nfpm
-          nfpm --version
+        run: packaging/install-nfpm.sh
       - name: bats
         run: bats tests/
 
@@ -49,15 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install nfpm
-        env:
-          NFPM_VERSION: 2.49.0
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/nfpm.tar.gz" \
-            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
-          mkdir "$RUNNER_TEMP/nfpm"
-          tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/nfpm" nfpm
-          sudo install "$RUNNER_TEMP/nfpm/nfpm" /usr/local/bin/nfpm
-          nfpm --version
+        run: packaging/install-nfpm.sh
       - name: Build the fixture packages
         run: |
           mkdir -p "$RUNNER_TEMP/publish" "$RUNNER_TEMP/out"
@@ -81,3 +65,29 @@ jobs:
           echo "first package status: ${status:-not installed}"
           [ "$status" != "install ok installed" ]
           sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2
+
+  # The reusable release workflow, end to end on a real plugin: SolaX from gleanvolt-chargers@main, with this commit's
+  # packaging scripts. A dry run: three smoke starts, two .debs installed and purged, the image built for both
+  # platforms, and nothing pushed or released.
+  dry-run:
+    # A called workflow can never hold more than its caller grants, and GitHub validates the jobs' declared
+    # permissions against this before anything runs. release.yml's image and release jobs declare packages: write,
+    # id-token: write and attestations: write, so without these the whole run fails validation, even though a dry run
+    # pushes nothing, skips the release job and uses none of them.
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      name: solax
+      project: Solax
+      section: Solax
+      port: 8098
+      version: 0.0.0
+      kind: charger
+      dry-run: true
+      source-repository: mpospisil/gleanvolt-chargers
+      source-ref: main
+      tools-ref: ${{ github.sha }}

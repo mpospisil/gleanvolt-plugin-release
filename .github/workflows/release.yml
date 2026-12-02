@@ -1,0 +1,481 @@
+name: Release a plugin
+
+# The whole release of one Gleanvolt plugin, called by the plugin's own repository:
+#
+#   jobs:
+#     release:
+#       uses: mpospisil/gleanvolt-plugin-release/.github/workflows/release.yml@v1
+#
+# README.md ("Calling it") has the full caller, the permissions it must grant and the layout the plugin repository
+# must follow. Four jobs, and only the last one makes anything permanent:
+#
+#   test      the plugin's own solution, before anything gets a version number
+#   build     one leg per runtime, each on the OS it names: a self-contained publish, a smoke start of the binary
+#             from the zip a user downloads, the zip; on the two Linux legs also the .deb, installed, checked,
+#             removed and purged on the runner
+#   image     ghcr.io/<owner>/gleanvolt-plugin-<name>:<version> and :latest, linux/amd64 + linux/arm64, built only
+#             after every leg passed; pushed only when this is not a dry run
+#   release   (not in a dry run) the GitHub Release on the tag the owner pushed: three zips, two .debs, SHA256SUMS,
+#             each with a build provenance attestation
+#
+# A tag whose run fails has published nothing, because every publishing step comes after every check, so deleting
+# and re-pushing it is harmless.
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: 'The plugin, in lower case: solax. Its folder, the package, the image, the service and the tag prefix.'
+        type: string
+        required: true
+      project:
+        description: 'The project suffix: Solax, for <name>/src/Gleanvolt.Plugin.Solax/. Also the winget id suffix.'
+        type: string
+        required: true
+      section:
+        description: 'Its configuration section, passed to docker/Dockerfile as SECTION.'
+        type: string
+        required: true
+      version:
+        description: 'The version, from the tag <name>-v<version>: 1.0.1, or 1.1.0-rc1 for a prerelease.'
+        type: string
+        required: true
+      kind:
+        description: 'charger, car or feed. One plugin of a kind runs at a time, except feeds.'
+        type: string
+        required: true
+      port:
+        description: "The plugin page's port: in the image, the systemd unit and the smoke start."
+        type: number
+        required: true
+      dry-run:
+        description: 'Build and check everything, publish nothing: no image push, no Release.'
+        type: boolean
+        default: false
+      winget-id-prefix:
+        description: 'Prefix of the winget package id, followed by the project.'
+        type: string
+        default: 'MartinPospisil.Gleanvolt.Plugin.'
+      maintainer:
+        description: "The .deb's Maintainer."
+        type: string
+        default: 'Martin Pospisil <mpospisil@users.noreply.github.com>'
+      homepage:
+        description: "The .deb's Homepage. Empty means https://github.com/<the plugin's repository>."
+        type: string
+        default: ''
+      license:
+        description: "The .deb's licence."
+        type: string
+        default: 'MIT'
+      source-repository:
+        description: 'The plugin repository to build. Empty means the caller. Set only for testing this workflow.'
+        type: string
+        default: ''
+      source-ref:
+        description: "The ref of the plugin repository to build. Empty means the caller's ref (the pushed tag)."
+        type: string
+        default: ''
+      tools-ref:
+        description: 'The ref of gleanvolt-plugin-release whose packaging scripts are used. Keep it at the tag you call.'
+        type: string
+        default: 'v1'
+    secrets:
+      RELEASE_TAG_TOKEN:
+        description: >-
+          A PAT with contents: write. A Release created with GITHUB_TOKEN starts no other workflow, so the plugin
+          repository's winget workflow would never see it. Without it everything still works and the run summary says
+          to dispatch winget by hand.
+        required: false
+
+permissions: {}
+
+env:
+  NAME: ${{ inputs.name }}
+  PROJECT: ${{ inputs.project }}
+  VERSION: ${{ inputs.version }}
+  KIND: ${{ inputs.kind }}
+  PORT: ${{ inputs.port }}
+  SOURCE_REPOSITORY: ${{ inputs.source-repository || github.repository }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          bad=0
+          [[ "$NAME" =~ ^[a-z0-9]+$ ]] || { echo "::error::name '$NAME' must be lower-case letters and digits"; bad=1; }
+          [[ "$PROJECT" =~ ^[A-Za-z0-9]+$ ]] || { echo "::error::project '$PROJECT' must be letters and digits"; bad=1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::version '$VERSION' is not x.y.z[-pre]"; bad=1; }
+          case "$KIND" in charger | car | feed) ;; *) echo "::error::kind '$KIND' must be charger, car or feed"; bad=1 ;; esac
+          exit "$bad"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source-repository || github.repository }}
+          ref: ${{ inputs.source-ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: mpospisil/gleanvolt-plugin-release
+          ref: ${{ inputs.tools-ref }}
+          path: .release-tools
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet test "${NAME}/Gleanvolt.Plugin.${PROJECT}.slnx" -c Release
+
+  build:
+    needs: test
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            exe: .exe
+          - rid: linux-x64
+            os: ubuntu-latest
+            deb_arch: amd64
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+            deb_arch: arm64
+    env:
+      RID: ${{ matrix.rid }}
+      DRY_RUN: ${{ inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source-repository || github.repository }}
+          ref: ${{ inputs.source-ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: mpospisil/gleanvolt-plugin-release
+          ref: ${{ inputs.tools-ref }}
+          path: .release-tools
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Self-contained, so nothing needs .NET installed. SourceRevisionId is the plugin's commit, which is what makes
+      # one build of a version identifiable.
+      - name: Publish ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          dotnet publish "${NAME}/src/Gleanvolt.Plugin.${PROJECT}/Gleanvolt.Plugin.${PROJECT}.csproj" \
+            -c Release -r "$RID" --self-contained true \
+            -p:Version="${VERSION}" -p:SourceRevisionId="$(git rev-parse HEAD)" -o "publish/$RID"
+
+      # One top-level directory, named for the plugin, version and runtime, so the zip does not unpack over whatever
+      # the user is standing in. The terms and the README travel with it.
+      - name: Stage the zip
+        run: |
+          set -euo pipefail
+          zipdir="gleanvolt-plugin-${NAME}-${VERSION}-${RID}"
+          mkdir -p stage dist
+          cp -a "publish/$RID" "stage/$zipdir"
+          cp LICENSE THIRD-PARTY-NOTICES.md "${NAME}/README.md" "stage/$zipdir/"
+          echo "ZIPDIR=$zipdir" >> "$GITHUB_ENV"
+
+      # `zip` records the Unix permission bits, and the executable bit is the difference between a download that runs
+      # and "Permission denied". Windows has no such bit and no `zip`; Compress-Archive is always there.
+      - name: Zip it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if ! command -v zip >/dev/null || ! command -v unzip >/dev/null; then sudo apt-get install -y -qq zip unzip; fi
+          (cd stage && zip -qr "../dist/${ZIPDIR}.zip" "$ZIPDIR")
+          ls -l dist
+      - name: Zip it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path "stage/$env:ZIPDIR" -DestinationPath "dist/$env:ZIPDIR.zip"
+          Get-ChildItem dist
+
+      # From the zip rather than from publish/: what a user downloads is the archive, so the archive is what is
+      # started. It proves the zip is complete and, on Linux, that the executable bit survived.
+      - name: Unpack the zip (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          unzip -q "dist/${ZIPDIR}.zip" -d unpacked
+          [ -x "unpacked/$ZIPDIR/Gleanvolt.Plugin.${PROJECT}" ] \
+            || { echo "::error::Gleanvolt.Plugin.${PROJECT} is not executable after unzipping"; exit 1; }
+      - name: Unpack the zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive -Path "dist/$env:ZIPDIR.zip" -DestinationPath unpacked
+
+      # Pointed at no Gleanvolt and a temporary data directory, it must stay up and answer GET / with 200.
+      - name: Smoke start
+        run: .release-tools/packaging/smoke.sh "unpacked/${ZIPDIR}/Gleanvolt.Plugin.${PROJECT}${{ matrix.exe }}" "$PORT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zip-${{ matrix.rid }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Install nfpm
+        if: runner.os == 'Linux'
+        run: .release-tools/packaging/install-nfpm.sh
+
+      # A dry run's version is <version>~dev, which dpkg sorts below the release, so a dry-run .deb installed somewhere
+      # is upgraded by the real one.
+      - name: Build the .deb
+        if: runner.os == 'Linux'
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          MAINTAINER: ${{ inputs.maintainer }}
+          HOMEPAGE: ${{ inputs.homepage || format('https://github.com/{0}', inputs.source-repository || github.repository) }}
+          LICENSE_NAME: ${{ inputs.license }}
+        run: |
+          set -euo pipefail
+          command -v envsubst >/dev/null || sudo apt-get install -y -qq gettext-base
+          deb_version="$VERSION"
+          if [ "$DRY_RUN" = "true" ]; then deb_version="${VERSION}~dev"; fi
+          mkdir -p docs deb
+          cp LICENSE THIRD-PARTY-NOTICES.md "${NAME}/README.md" docs/
+          deb=$(.release-tools/packaging/build-deb.sh --publish-dir "publish/$RID" --name "$NAME" --project "$PROJECT" \
+            --version "$deb_version" --arch "$DEB_ARCH" --port "$PORT" --kind "$KIND" --docs-dir docs --out deb \
+            --maintainer "$MAINTAINER" --homepage "$HOMEPAGE" --license "$LICENSE_NAME")
+          dpkg-deb --info "$deb"
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+
+      # Installed for real on the runner, which runs systemd: Depends resolve on a stock Ubuntu, the service starts
+      # and answers on its port, remove stops it, purge leaves nothing.
+      - name: Install, remove and purge the .deb
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo .release-tools/packaging/deb-check.sh "$DEB" "$NAME" "$PORT"
+      - name: The service's journal
+        if: failure() && runner.os == 'Linux'
+        run: sudo journalctl -u "gleanvolt-plugin-${NAME}" --no-pager | tail -n 100
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: deb-${{ matrix.deb_arch }}
+          path: deb/*.deb
+          if-no-files-found: error
+
+  image:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source-repository || github.repository }}
+          ref: ${{ inputs.source-ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: mpospisil/gleanvolt-plugin-release
+          ref: ${{ inputs.tools-ref }}
+          path: .release-tools
+      - name: Which commit
+        id: source
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: ${{ !inputs.dry-run }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Both platforms are built in a dry run too; only the push is left out.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ !inputs.dry-run }}
+          build-args: |
+            PLUGIN=${{ inputs.project }}
+            SECTION=${{ inputs.section }}
+            PORT=${{ inputs.port }}
+            VERSION=${{ inputs.version }}
+            SOURCE_REVISION=${{ steps.source.outputs.revision }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}:${{ inputs.version }}
+            ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}:latest
+          cache-from: type=gha,scope=${{ inputs.name }}
+          cache-to: ${{ !inputs.dry-run && format('type=gha,mode=max,scope={0}', inputs.name) || '' }}
+
+  release:
+    if: ${{ !inputs.dry-run }}
+    needs: [test, build, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Both for actions/attest-build-provenance: the OIDC token is what GitHub signs the attestation with, and the
+      # attestation is written to the repository's store.
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ inputs.name }}-v${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source-repository || github.repository }}
+          ref: ${{ inputs.source-ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: mpospisil/gleanvolt-plugin-release
+          ref: ${{ inputs.tools-ref }}
+          path: .release-tools
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zip-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          merge-multiple: true
+          path: dist
+
+      # The exact names, because install.sh, winget's installers-regex and the release notes all depend on them. A leg
+      # removed from the matrix, or a name changed in one place only, stops here rather than shipping.
+      - name: Check every expected file arrived
+        run: |
+          set -euo pipefail
+          expected=(
+            "gleanvolt-plugin-${NAME}-${VERSION}-win-x64.zip"
+            "gleanvolt-plugin-${NAME}-${VERSION}-linux-x64.zip"
+            "gleanvolt-plugin-${NAME}-${VERSION}-linux-arm64.zip"
+            "gleanvolt-plugin-${NAME}_${VERSION}_amd64.deb"
+            "gleanvolt-plugin-${NAME}_${VERSION}_arm64.deb"
+          )
+          missing=0
+          for f in "${expected[@]}"; do
+            [ -f "dist/$f" ] || { echo "::error::missing $f"; missing=1; }
+          done
+          ls -l dist
+          [ "$(find dist -maxdepth 1 -type f | wc -l)" -eq "${#expected[@]}" ] \
+            || { echo "::error::dist/ holds files that are not expected"; missing=1; }
+          exit "$missing"
+
+      - name: Write SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- *.zip *.deb > SHA256SUMS
+          cat SHA256SUMS
+
+      # SHA256SUMS proves a download matches what the release page claims; an attestation is signed by GitHub against
+      # the workflow run and the commit, and needs no trust in the page:
+      #   gh attestation verify gleanvolt-plugin-<name>-<version>-linux-arm64.zip --repo <owner>/<repo>
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+
+      # The tag already exists: the owner pushed it, and that push started this run. --verify-tag makes gh refuse
+      # rather than create a tag, so this job can never create or move one.
+      - name: Create the GitHub Release
+        env:
+          # A Release created with GITHUB_TOKEN raises an event no workflow can see (GitHub's loop prevention), so the
+          # plugin repository's winget workflow would never start. Falls back to GITHUB_TOKEN, where the Release is
+          # still created correctly and only winget waits for a dispatch.
+          GH_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN || github.token }}
+          OWNER: ${{ github.repository_owner }}
+          WINGET_ID: ${{ inputs.winget-id-prefix }}${{ inputs.project }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+
+          case "$KIND" in
+            charger) what="EV charger plugin" ;;
+            car) what="car plugin" ;;
+            *) what="data feed plugin" ;;
+          esac
+          # install.sh knows the official plugins' repositories; any other needs --repo.
+          case "$SOURCE_REPOSITORY" in
+            mpospisil/gleanvolt-chargers | mpospisil/gleanvolt-cars | mpospisil/gleanvolt-feeds) install_args="$NAME" ;;
+            *) install_args="-- --repo $SOURCE_REPOSITORY $NAME" ;;
+          esac
+          readme="${SERVER_URL}/${SOURCE_REPOSITORY}/blob/${TAG}/${NAME}/README.md"
+
+          {
+            echo "The ${NAME} ${what} for Gleanvolt, ${VERSION}. How to run it: [${NAME}/README.md](${readme}), also inside each zip."
+            echo
+            echo "### Docker"
+            echo
+            echo '```'
+            echo "ghcr.io/${OWNER}/gleanvolt-plugin-${NAME}:${VERSION}"
+            echo '```'
+            echo
+            echo "### Debian, Ubuntu, Raspberry Pi OS (64-bit)"
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://github.com/mpospisil/gleanvolt-plugin-release/releases/latest/download/install.sh | sudo sh -s ${install_args}"
+            echo '```'
+            echo
+            echo "Or download the \`.deb\` for your machine and install it with apt:"
+            echo "\`sudo apt install ./gleanvolt-plugin-${NAME}_${VERSION}_arm64.deb\` (\`_amd64.deb\` on a PC)."
+            echo
+            echo "### Windows"
+            echo
+            echo '```'
+            echo "winget install ${WINGET_ID}"
+            echo '```'
+            echo
+            echo "Or unpack \`gleanvolt-plugin-${NAME}-${VERSION}-win-x64.zip\`."
+            echo
+            echo "### Verifying a download"
+            echo
+            echo "\`SHA256SUMS\` lists every file's hash. Each file also carries a build provenance attestation:"
+            echo
+            echo '```'
+            echo "gh attestation verify gleanvolt-plugin-${NAME}-${VERSION}-linux-arm64.zip --repo ${SOURCE_REPOSITORY}"
+            echo '```'
+          } > notes.md
+
+          gh release create "$TAG" --repo "$SOURCE_REPOSITORY" --verify-tag "${prerelease[@]}" \
+            --title "gleanvolt-plugin-${NAME} ${VERSION}" \
+            --notes-file notes.md \
+            dist/*
+
+      - name: Say what still needs doing
+        env:
+          HAVE_PAT: ${{ secrets.RELEASE_TAG_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Released \`$TAG\`"
+            echo
+            if [ "$HAVE_PAT" = "true" ]; then
+              echo "The Release was created with \`RELEASE_TAG_TOKEN\`, so the repository's winget workflow starts from it."
+            else
+              echo "The Release was created with \`GITHUB_TOKEN\`, which starts no other workflow, so **winget was not"
+              echo "submitted**. Dispatch winget by hand:"
+              echo
+              echo '```'
+              echo "gh workflow run winget.yml --repo $SOURCE_REPOSITORY -f tag=$TAG"
+              echo '```'
+              echo
+              echo "Setting a \`RELEASE_TAG_TOKEN\` secret (a PAT with \`contents: write\`) makes this automatic."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

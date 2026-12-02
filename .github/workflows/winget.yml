@@ -1,0 +1,77 @@
+name: Submit a plugin to winget
+
+# Submits one plugin's win-x64 zip to the Windows Package Manager community repository, so that
+# `winget install MartinPospisil.Gleanvolt.Plugin.<Project>` reaches the same artifact the plugin's releases page
+# serves. Called by the plugin repository's own winget workflow, on its `release: [released]` event or a dispatch.
+#
+# This workflow only ever *updates* an existing package. winget-releaser's first step checks that at least one
+# version of the identifier already exists under microsoft/winget-pkgs and fails loudly if it does not -- adding a
+# package for the first time is a manual pull request that a Microsoft reviewer merges. README.md ("winget") carries
+# the manifests to submit and the steps to submit them.
+#
+# What actually happens: komac reads the plugin repository's release, downloads the matching asset, recomputes its
+# hash, copies the previous version's manifest structure forward with the new URL and version, and opens a pull
+# request at microsoft/winget-pkgs from a fork. So the *shape* of the package -- that it is a zip containing a
+# portable exe, and which exe -- is decided once, by the manual submission, and inherited by every release after it.
+#
+# The caller's release event fires only when the Release was created with RELEASE_TAG_TOKEN (see release.yml): a
+# Release created with GITHUB_TOKEN raises an event no workflow can see. Without that secret, dispatch the caller.
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: 'The plugin, in lower case: solax.'
+        type: string
+        required: true
+      project:
+        description: 'The project suffix: Solax. The winget id is the prefix followed by it.'
+        type: string
+        required: true
+      tag:
+        description: 'The release tag to submit: solax-v1.0.1.'
+        type: string
+        required: true
+      winget-id-prefix:
+        description: 'Prefix of the winget package id.'
+        type: string
+        default: 'MartinPospisil.Gleanvolt.Plugin.'
+    secrets:
+      WINGET_TOKEN:
+        description: >-
+          A classic PAT with public_repo, belonging to the account that holds the winget-pkgs fork (the repository
+          owner).
+        required: true
+
+permissions: {}
+
+jobs:
+  winget:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Submit the win-x64 zip to winget
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: ${{ inputs.winget-id-prefix }}${{ inputs.project }}
+
+          # Only this plugin's Windows zip. The default regex matches installer extensions -- exe, msi, msix, appx --
+          # and the release carries none of those: it carries three zips and two .debs. Without this the action would
+          # find no assets at all, or, worse, find the Linux ones. Anchored on the plugin's own name and a version, so
+          # no other zip that ends in -win-x64.zip can become a second installer of this package.
+          installers-regex: ${{ format('^gleanvolt-plugin-{0}-[0-9][0-9A-Za-z.+-]*-win-x64\.zip$', inputs.name) }}
+
+          release-tag: ${{ inputs.tag }}
+
+          # Points a reader of the winget page at what actually changed.
+          release-notes-url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ inputs.tag }}
+
+          # Every version stays listed, so `winget install --version` can still reach an older one.
+          max-versions-to-keep: '0'
+
+          # A classic PAT with `public_repo`, belonging to the account that holds the winget-pkgs fork. Not
+          # GITHUB_TOKEN: the pull request is opened against another organisation's repository, which the calling
+          # repository's token cannot do.
+          token: ${{ secrets.WINGET_TOKEN }}
+          fork-user: ${{ github.repository_owner }}

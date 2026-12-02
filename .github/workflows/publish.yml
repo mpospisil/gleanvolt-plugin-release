@@ -1,0 +1,37 @@
+name: Publish
+
+# This repository's own release, from a tag v1.0.0, v1.0.1, …: install.sh and its SHA256SUMS, attached to a GitHub
+# Release, so that https://github.com/mpospisil/gleanvolt-plugin-release/releases/latest/download/install.sh is the
+# one-line install for every plugin.
+#
+# It never moves the major tag `v1` that plugin repositories call. That is a manual step, after this run is green
+# (README.md, "Releasing this repository").
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum install.sh > SHA256SUMS
+          cat SHA256SUMS
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          # The tag exists, since its push started this run; --verify-tag makes gh refuse rather than create one.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${prerelease[@]}" \
+            --title "gleanvolt-plugin-release ${TAG#v}" \
+            --notes "install.sh for Gleanvolt plugins: \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sudo sh -s <name>\`. See README.md." \
+            install.sh SHA256SUMS
