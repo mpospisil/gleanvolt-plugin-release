@@ -1,0 +1,98 @@
+#!/bin/sh
+# postinst for the gleanvolt-plugin-${PLUGIN_NAME} .deb. dpkg calls it as `postinst configure <old-version>`,
+# where <old-version> is empty on a first install.
+set -e
+
+[ "$1" = "configure" ] || exit 0
+
+old_version="$2"
+
+name="gleanvolt-plugin-${PLUGIN_NAME}"
+port="${PLUGIN_PORT}"
+env_file="${PLUGIN_ENV_FILE:-/etc/$name/plugin.env}"
+data_dir="${PLUGIN_DATA_DIR:-/var/lib/$name}"
+page_file="${PLUGIN_PAGE_URL_FILE:-/etc/$name/page-url.env}"
+removed_marker="${PLUGIN_REMOVED_MARKER:-$data_dir/.removed}"
+restart_marker="${PLUGIN_RESTART_MARKER:-/run/$name.restart-after-upgrade}"
+systemd_dir="${PLUGIN_SYSTEMD_DIR:-/run/systemd/system}"
+
+# The overrides exist for the tests, which run this as an ordinary user.
+if [ -z "${PLUGIN_SKIP_USERADD:-}" ]; then
+    if ! getent group "$name" >/dev/null; then
+        groupadd --system "$name"
+    fi
+    if ! getent passwd "$name" >/dev/null; then
+        useradd --system --gid "$name" --home-dir "$data_dir" --no-create-home \
+            --shell /usr/sbin/nologin --comment "Gleanvolt ${PLUGIN_NAME} plugin" "$name"
+    fi
+    install -d -o "$name" -g "$name" -m 0700 "$data_dir"
+    # Readable by the service, not by every local user. Set on every configure, because dpkg ships
+    # the file root:root and resets an untouched one.
+    if [ -f "$env_file" ]; then
+        chgrp "$name" "$env_file"
+        chmod 0640 "$env_file"
+    fi
+fi
+
+# Where this plugin's page can be reached, for Gleanvolt to link to. Detected on a first install into
+# a file of its own, never into plugin.env: that is a conffile, and a maintainer script must not change
+# one. A PageUrl the owner sets in plugin.env is read after this file and wins.
+page_url=""
+if [ -z "$old_version" ] && [ ! -e "$page_file" ]; then
+    if systemctl is-active --quiet avahi-daemon 2>/dev/null; then
+        host=$(hostname 2>/dev/null || true)
+        [ -n "$host" ] && page_url="http://$host.local:$port/"
+    fi
+    if [ -z "$page_url" ]; then
+        ip=$(ip -4 -o addr show 2>/dev/null | awk '{split($4, a, "/"); if (a[1] !~ /^127\./) {print a[1]; exit}}')
+        [ -n "$ip" ] && page_url="http://$ip:$port/"
+    fi
+    if [ -n "$page_url" ]; then
+        echo "Gleanvolt__PageUrl=$page_url" >"$page_file"
+        chmod 0640 "$page_file"
+        [ -z "${PLUGIN_SKIP_USERADD:-}" ] && chgrp "$name" "$page_file"
+    else
+        echo "Could not work out this machine's address: set Gleanvolt__PageUrl in $env_file."
+    fi
+elif [ -f "$page_file" ]; then
+    page_url=$(sed -n 's/^Gleanvolt__PageUrl=//p' "$page_file" | tail -n 1)
+fi
+
+if [ -z "${PLUGIN_SKIP_SYSTEMCTL:-}" ]; then
+    if [ -d "$systemd_dir" ]; then
+        systemctl daemon-reload
+        if [ -z "$old_version" ] || [ -e "$removed_marker" ]; then
+            # A first install, or the first since `apt remove` (dpkg still passes the old version
+            # then): enabled and started.
+            rm -f "$removed_marker"
+            systemctl enable "$name.service"
+            start=start
+        elif [ -e "$restart_marker" ]; then
+            # An upgrade of a service that was running: prerm stopped it and left this marker. One
+            # that was deliberately stopped left none and stays stopped.
+            rm -f "$restart_marker"
+            start=restart
+        fi
+        # A service that will not start is the owner's to fix, not a broken package.
+        if [ -n "${start:-}" ] && ! systemctl "$start" "$name.service"; then
+            echo "WARNING: $name did not start. See: journalctl -u $name -e" >&2
+        fi
+    else
+        systemctl enable "$name.service" >/dev/null 2>&1 || true
+        echo "$name is installed but systemd is not running here, so it has not been started."
+    fi
+fi
+
+shown="${page_url:-http://<this machine>:$port/}"
+cat <<MSG
+
+Gleanvolt ${PLUGIN_NAME} plugin is installed.
+
+  Page       $shown
+  Next step  In Gleanvolt open Settings → Plugins and pair this plugin at $shown
+  Settings   $env_file
+  Logs       journalctl -u $name -e
+
+MSG
+
+exit 0

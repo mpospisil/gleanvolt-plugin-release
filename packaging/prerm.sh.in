@@ -1,0 +1,30 @@
+#!/bin/sh
+# prerm for the gleanvolt-plugin-${PLUGIN_NAME} .deb. dpkg calls it as `prerm remove` or `prerm upgrade <new>`.
+set -e
+
+name="gleanvolt-plugin-${PLUGIN_NAME}"
+restart_marker="${PLUGIN_RESTART_MARKER:-/run/$name.restart-after-upgrade}"
+removed_marker="${PLUGIN_REMOVED_MARKER:-/var/lib/$name/.removed}"
+
+[ -d "${PLUGIN_SYSTEMD_DIR:-/run/systemd/system}" ] || exit 0
+
+case "$1" in
+    upgrade)
+        # Stop before dpkg replaces the files under a running process, and remember whether it was
+        # running: the new postinst starts it again only then.
+        if systemctl is-active --quiet "$name.service"; then
+            touch "$restart_marker"
+        fi
+        systemctl stop "$name.service" || true
+        ;;
+    remove | deconfigure)
+        systemctl disable --now "$name.service" || true
+        # So a later reinstall enables it again: dpkg calls that postinst with the old version, which
+        # would otherwise read as an upgrade of a service somebody had switched off.
+        if [ -d "$(dirname "$removed_marker")" ]; then
+            touch "$removed_marker"
+        fi
+        ;;
+esac
+
+exit 0

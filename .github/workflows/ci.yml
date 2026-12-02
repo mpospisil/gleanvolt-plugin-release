@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Install actionlint
+        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash) latest "$RUNNER_TEMP"
+      - name: shellcheck
+        run: |
+          mapfile -t scripts < <(git ls-files '*.sh')
+          if [ "${#scripts[@]}" -gt 0 ]; then shellcheck "${scripts[@]}"; fi
+      - name: actionlint
+        run: |
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
+
+  bats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bats
+        run: sudo apt-get update && sudo apt-get install -y bats
+      - name: Install nfpm
+        run: packaging/install-nfpm.sh
+      - name: bats
+        run: bats tests/
+
+  deb-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nfpm
+        run: packaging/install-nfpm.sh
+      - name: Build the fixture packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/publish" "$RUNNER_TEMP/out"
+          cp tests/fixture/Gleanvolt.Plugin.Fixture "$RUNNER_TEMP/publish/"
+          for n in fixture fixture2; do
+            packaging/build-deb.sh --publish-dir "$RUNNER_TEMP/publish" --name "$n" --project Fixture \
+              --version 1.0.0 --arch amd64 --port 8123 --kind charger \
+              --docs-dir tests/fixture/docs --out "$RUNNER_TEMP/out"
+          done
+          ls -l "$RUNNER_TEMP/out"
+      - name: Install, remove and purge
+        run: sudo packaging/deb-check.sh "$RUNNER_TEMP/out/gleanvolt-plugin-fixture_1.0.0_amd64.deb" fixture 8123
+      - name: A second package of the same kind replaces the first
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture_1.0.0_amd64.deb"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture2_1.0.0_amd64.deb"
+          systemctl is-active gleanvolt-plugin-fixture2
+          status="$(dpkg -s gleanvolt-plugin-fixture 2>/dev/null | sed -n 's/^Status: //p' || true)"
+          echo "first package status: ${status:-not installed}"
+          [ "$status" != "install ok installed" ]
+          sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2
+
+  # The reusable release workflow, end to end on a real plugin: SolaX from gleanvolt-chargers@main, with this commit's
+  # packaging scripts. A dry run: three smoke starts, two .debs installed and purged, the image built for both
+  # platforms, and nothing pushed or released.
+  dry-run:
+    # A called workflow can never hold more than its caller grants, and GitHub validates the jobs' declared
+    # permissions against this before anything runs. release.yml's image and release jobs declare packages: write,
+    # id-token: write and attestations: write, so without these the whole run fails validation, even though a dry run
+    # pushes nothing, skips the release job and uses none of them.
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      name: solax
+      project: Solax
+      section: Solax
+      port: 8098
+      version: 0.0.0
+      kind: charger
+      dry-run: true
+      source-repository: mpospisil/gleanvolt-chargers
+      source-ref: main
+      tools-ref: ${{ github.sha }}
