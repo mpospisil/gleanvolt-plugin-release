@@ -80,5 +80,4 @@ jobs:
           status="$(dpkg -s gleanvolt-plugin-fixture 2>/dev/null | sed -n 's/^Status: //p' || true)"
           echo "first package status: ${status:-not installed}"
           [ "$status" != "install ok installed" ]
-          sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2 || true
-          sudo apt-get purge -y gleanvolt-plugin-fixture2
+          sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2
