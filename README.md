@@ -26,7 +26,8 @@ The GHCR owner is the owner of the calling repo.
 
 A plugin repository's `.github/workflows/release.yml` reads its own `plugins.json` and the tag, then calls
 `release.yml` here. The owner pushes the tag (`solax-v1.0.1`); the workflow never creates or moves one. A dispatch
-with `dry-run` builds and checks everything and publishes nothing.
+with `dry-run` builds and checks everything and publishes nothing; it builds the branch it is dispatched on, and the
+tag only names the plugin and version, so the tag need not exist yet.
 
 ```yaml
 name: Release
@@ -101,8 +102,9 @@ jobs:
       kind: ${{ needs.plugin.outputs.kind }}
       version: ${{ needs.plugin.outputs.version }}
       dry-run: ${{ inputs.dry-run || false }}
-      # A dispatch builds the tag it names, not the branch it was started from.
-      source-ref: ${{ inputs.tag }}
+      # A tag push builds the pushed tag (empty keeps the default), a real dispatch builds the tag it names, and a dry
+      # run builds the branch it was started on: the tag only names the plugin and version, so it need not exist.
+      source-ref: ${{ !inputs.dry-run && inputs.tag || '' }}
     secrets: inherit
 ```
 
@@ -125,7 +127,7 @@ jobs:
 | `homepage` | | the plugin repository | The `.deb`'s Homepage. |
 | `license` | | `MIT` | The `.deb`'s licence. |
 | `source-repository` | | the caller | The repository to build. Only for testing this workflow. |
-| `source-ref` | | the caller's ref | The ref to build: the pushed tag, or a dispatch's `tag`. |
+| `source-ref` | | the caller's ref | The ref to build: the pushed tag, or a real dispatch's `tag`. A dry run leaves it empty and builds the dispatched branch. |
 | `tools-ref` | | `v1` | The ref of this repository whose packaging scripts are used. Keep it at the tag you call. |
 
 ### Permissions
