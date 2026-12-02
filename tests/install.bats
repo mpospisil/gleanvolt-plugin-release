@@ -42,6 +42,13 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$STUBS/$1"; chmod +x "$STUBS/$1"; }
   [[ "$output" == *"gleanvolt-plugin-solax_1.0.2_arm64.deb"* ]]
 }
 
+# The .deb of a prerelease carries the Debian version, with a tilde for the first hyphen; the tag keeps the hyphen.
+@test "pinned_prerelease_maps_to_tilde_file" {
+  PLUGIN_API_URL="file://$WORK/does-not-exist" PLUGIN_VERSION=1.1.0-rc1 run "$REPO_ROOT/install.sh" solax
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/solax-v1.1.0-rc1/gleanvolt-plugin-solax_1.1.0~rc1_arm64.deb"* ]]
+}
+
 @test "unknown_name_needs_repo" {
   run "$REPO_ROOT/install.sh" foo
   [ "$status" -ne 0 ]

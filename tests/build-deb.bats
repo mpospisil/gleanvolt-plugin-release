@@ -32,6 +32,18 @@ deb() { echo "$WORK/out/gleanvolt-plugin-fixture_${VERSION:-1.2.3}_amd64.deb"; }
   dpkg-deb --fsys-tarfile "$(deb)" | tar -xOf - ./usr/share/doc/gleanvolt-plugin-fixture/copyright | grep -q "MIT License"
 }
 
+# A SemVer prerelease's first hyphen becomes a tilde, so dpkg sorts 1.2.3-rc1 below 1.2.3 rather than reading
+# "rc1" as a Debian revision that outranks it. The file name follows the Debian version.
+@test "prerelease_hyphen_becomes_tilde" {
+  run build --version 1.2.3-rc.1-x
+  [ "$status" -eq 0 ]
+  f="$WORK/out/gleanvolt-plugin-fixture_1.2.3~rc.1-x_amd64.deb"
+  [[ "$output" == *"$f" ]]
+  [ -f "$f" ]
+  [ "$(dpkg-deb -f "$f" Version)" = "1.2.3~rc.1-x" ]
+  dpkg --compare-versions "1.2.3~rc.1-x" lt "1.2.3"
+}
+
 @test "dev_version_keeps_tilde" {
   VERSION="1.2.3~dev" run build
   [ "$status" -eq 0 ]

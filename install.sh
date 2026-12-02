@@ -149,7 +149,9 @@ On a Raspberry Pi 3B or newer, reinstall with Raspberry Pi OS (64-bit) from Rasp
     else
         base="https://github.com/$repo/releases/download/$tag"
     fi
-    package="gleanvolt-plugin-${name}_${version}_${arch}.deb"
+    # The .deb carries the Debian version: a prerelease's first hyphen is a tilde (1.1.0-rc1 -> 1.1.0~rc1).
+    deb_version=$(printf '%s' "$version" | sed 's/-/~/')
+    package="gleanvolt-plugin-${name}_${deb_version}_${arch}.deb"
     say "Package: $base/$package"
 
     # --- is it safe to install -------------------------------------------------------------------

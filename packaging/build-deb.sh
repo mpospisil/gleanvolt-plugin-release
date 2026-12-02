@@ -41,6 +41,9 @@ done
 for v in PUBLISH_DIR PLUGIN_NAME PLUGIN_PROJECT PLUGIN_VERSION PLUGIN_ARCH PLUGIN_PORT PLUGIN_KIND DOCS_DIR out; do
     [ -n "${!v}" ] || die "missing option for $v"
 done
+# The Debian version: a SemVer prerelease's first hyphen becomes a tilde, so dpkg sorts 1.1.0~rc1 below 1.1.0.
+# Left as a hyphen, dpkg would read "rc1" as a Debian revision of 1.1.0 and rank it above the release.
+PLUGIN_VERSION=${PLUGIN_VERSION/-/\~}
 case "$PLUGIN_ARCH" in amd64 | arm64) ;; *) die "--arch must be amd64 or arm64" ;; esac
 case "$PLUGIN_KIND" in
     charger) PLUGIN_DESCRIPTION="EV charger plugin for Gleanvolt" ;;
