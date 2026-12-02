@@ -13,14 +13,16 @@ name: Release a plugin
 #   build     one leg per runtime, each on the OS it names: a self-contained publish, a smoke start of the binary
 #             from the zip a user downloads, the zip; on the two Linux legs also the .deb, installed, checked,
 #             removed and purged on the runner
-#   image     ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>, and :latest unless the version is a prerelease,
-#             linux/amd64 + linux/arm64, built only after every leg passed; pushed only when this is not a dry run
+#   image     ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>, linux/amd64 + linux/arm64, built only after every
+#             leg passed; pushed only when this is not a dry run
 #   release   (not in a dry run) the GitHub Release on the tag the owner pushed: three zips, two .debs, SHA256SUMS,
 #             each with a build provenance attestation
+#   latest    (not in a dry run, not for a prerelease) points :latest at :<version>, once the Release exists
 #
 # Every check comes before every publishing step, so a run that fails in test or build has published nothing. The image
-# is pushed before the release job, so a run that fails in release leaves the image tags pushed. That is harmless:
-# re-running the tag's workflow (or deleting and re-pushing the tag) pushes the same tags again and creates the Release.
+# is pushed before the release job, so a run that fails in release leaves only :<version> pushed, and :latest still on
+# the previous release. That is harmless: re-running the tag's workflow (or deleting and re-pushing the tag) pushes
+# :<version> again, creates the Release and then moves :latest.
 
 on:
   workflow_call:
@@ -308,8 +310,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Both platforms are built in a dry run too; only the push is left out. A prerelease (a hyphen in the version) gets
-      # only :<version>, so :latest stays on the newest release.
+      # Both platforms are built in a dry run too; only the push is left out. Only :<version> here: :latest is moved by
+      # the latest job, after the Release exists, so it never points at a version that has no Release.
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -322,9 +324,7 @@ jobs:
             PORT=${{ inputs.port }}
             VERSION=${{ inputs.version }}
             SOURCE_REVISION=${{ steps.source.outputs.revision }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}:${{ inputs.version }}
-            ${{ !contains(inputs.version, '-') && format('ghcr.io/{0}/gleanvolt-plugin-{1}:latest', github.repository_owner, inputs.name) || '' }}
+          tags: ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}:${{ inputs.version }}
           cache-from: type=gha,scope=${{ inputs.name }}
           cache-to: ${{ !inputs.dry-run && format('type=gha,mode=max,scope={0}', inputs.name) || '' }}
 
@@ -385,7 +385,10 @@ jobs:
 
       # SHA256SUMS proves a download matches what the release page claims; an attestation is signed by GitHub against
       # the workflow run and the commit, and needs no trust in the page:
-      #   gh attestation verify gleanvolt-plugin-<name>-<version>-linux-arm64.zip --repo <owner>/<repo>
+      #   gh attestation verify gleanvolt-plugin-<name>-<version>-linux-arm64.zip --repo <owner>/<repo> \
+      #     --signer-repo mpospisil/gleanvolt-plugin-release
+      # --signer-repo because the attestation is signed by this reusable workflow, not by the plugin repository's own;
+      # without it gh rejects every attestation this workflow made.
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/*
@@ -450,7 +453,8 @@ jobs:
             echo "\`SHA256SUMS\` lists every file's hash. Each file also carries a build provenance attestation:"
             echo
             echo '```'
-            echo "gh attestation verify gleanvolt-plugin-${NAME}-${VERSION}-linux-arm64.zip --repo ${SOURCE_REPOSITORY}"
+            echo "gh attestation verify gleanvolt-plugin-${NAME}-${VERSION}-linux-arm64.zip --repo ${SOURCE_REPOSITORY} \\"
+            echo "  --signer-repo mpospisil/gleanvolt-plugin-release"
             echo '```'
           } > notes.md
 
@@ -480,3 +484,24 @@ jobs:
               echo "Setting a \`RELEASE_TAG_TOKEN\` secret (a PAT with \`contents: write\`) makes this automatic."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # :latest moves only now, after the Release exists, so a run that failed in release never leaves :latest on a version
+  # with no Release. A prerelease (a hyphen in the version) never moves it, so :latest stays on the newest release.
+  latest:
+    if: ${{ !inputs.dry-run && !contains(inputs.version, '-') }}
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Copies the multi-platform manifest list, both platforms, without pulling or rebuilding anything.
+      - name: Point :latest at :${{ inputs.version }}
+        run: docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${VERSION}"

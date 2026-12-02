@@ -51,10 +51,28 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The action's default PackageVersion is the tag minus a leading 'v', which for solax-v1.0.4 is "solax-v1.0.4".
+      # The version is what follows <name>-v, and the tag must be exactly that shape.
+      - name: Work out the version from the tag
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+          NAME: ${{ inputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=${TAG#"${NAME}-v"}
+          if [ "$version" = "$TAG" ] || ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::tag '$TAG' is not ${NAME}-v<x.y.z>"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Submit the win-x64 zip to winget
-        uses: vedantmgoyal9/winget-releaser@v2
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: ${{ inputs.winget-id-prefix }}${{ inputs.project }}
+          version: ${{ steps.version.outputs.version }}
 
           # Only this plugin's Windows zip. The default regex matches installer extensions -- exe, msi, msix, appx --
           # and the release carries none of those: it carries three zips and two .debs. Without this the action would
