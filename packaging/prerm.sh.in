@@ -1,0 +1,13 @@
+#!/bin/sh
+# prerm for the gleanvolt-plugin-${PLUGIN_NAME} .deb. dpkg calls it as `prerm remove` or `prerm upgrade <new>`.
+set -e
+
+[ -d /run/systemd/system ] || exit 0
+
+case "$1" in
+    remove | deconfigure)
+        systemctl disable --now gleanvolt-plugin-${PLUGIN_NAME}.service || true
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,73 @@
+# Rendered by build-deb.sh with envsubst: nfpm expands variables in the package metadata but not in
+# `contents`, so every ${PLUGIN_*} below is substituted before nfpm runs.
+name: gleanvolt-plugin-${PLUGIN_NAME}
+arch: ${PLUGIN_ARCH}
+platform: linux
+version: ${PLUGIN_VERSION}
+# Taken as written: 1.2.3~dev must stay 1.2.3~dev, which dpkg sorts below 1.2.3.
+version_schema: none
+section: misc
+priority: optional
+maintainer: ${PLUGIN_MAINTAINER}
+homepage: ${PLUGIN_HOMEPAGE}
+license: ${PLUGIN_LICENSE}
+description: ${PLUGIN_DESCRIPTION}
+
+# A self-contained publish output: the runtime is inside the package.
+depends:
+  - libc6
+  - libgcc-s1
+  - libstdc++6
+  - zlib1g
+  - libssl3 | libssl3t64
+  - libicu70 | libicu72 | libicu74 | libicu76 | libicu77 | libicu78
+  - ca-certificates
+  - tzdata
+  - systemd
+  - passwd
+recommends:
+  - gleanvolt
+  - avahi-daemon
+
+contents:
+  - src: ${PUBLISH_DIR}/
+    dst: /opt/gleanvolt-plugin-${PLUGIN_NAME}
+    type: tree
+    file_info:
+      owner: root
+      group: root
+
+  - src: ${RENDER_DIR}/plugin.service
+    dst: /usr/lib/systemd/system/gleanvolt-plugin-${PLUGIN_NAME}.service
+    file_info:
+      mode: 0644
+
+  # A conffile: dpkg keeps the owner's edited copy on upgrade. postinst gives it the service group.
+  - src: ${RENDER_DIR}/plugin.env
+    dst: /etc/gleanvolt-plugin-${PLUGIN_NAME}/plugin.env
+    type: config|noreplace
+    file_info:
+      mode: 0640
+
+  - src: ${DOCS_DIR}/LICENSE
+    dst: /usr/share/doc/gleanvolt-plugin-${PLUGIN_NAME}/LICENSE
+    file_info:
+      mode: 0644
+  # The Debian convention for the licence of a package; nfpm writes no License control field.
+  - src: ${DOCS_DIR}/LICENSE
+    dst: /usr/share/doc/gleanvolt-plugin-${PLUGIN_NAME}/copyright
+    file_info:
+      mode: 0644
+  - src: ${DOCS_DIR}/THIRD-PARTY-NOTICES.md
+    dst: /usr/share/doc/gleanvolt-plugin-${PLUGIN_NAME}/THIRD-PARTY-NOTICES.md
+    file_info:
+      mode: 0644
+  - src: ${DOCS_DIR}/README.md
+    dst: /usr/share/doc/gleanvolt-plugin-${PLUGIN_NAME}/README.md
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ${RENDER_DIR}/postinst.sh
+  preremove: ${RENDER_DIR}/prerm.sh
+  postremove: ${RENDER_DIR}/postrm.sh

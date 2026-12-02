@@ -1,0 +1,27 @@
+#!/bin/sh
+# postrm for the gleanvolt-plugin-${PLUGIN_NAME} .deb. dpkg calls it as `postrm remove` and, for
+# `apt purge`, again as `postrm purge`.
+set -e
+
+name="gleanvolt-plugin-${PLUGIN_NAME}"
+
+case "$1" in
+    remove)
+        # The data, the settings and the user all stay: reinstalling picks up where this left off.
+        ;;
+    purge)
+        rm -rf "/var/lib/${name:?}" "/etc/${name:?}"
+        if getent passwd "$name" >/dev/null; then
+            userdel "$name" || true
+        fi
+        if getent group "$name" >/dev/null; then
+            groupdel "$name" || true
+        fi
+        ;;
+esac
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+
+exit 0
