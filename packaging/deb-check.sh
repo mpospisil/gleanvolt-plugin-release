@@ -24,6 +24,13 @@ ok "installed"
 systemctl is-active --quiet "$pkg" || fail "$pkg is not active after install"
 ok "$pkg is active"
 
+for path in "/opt/$pkg" "/etc/$pkg" "$unit"; do
+    [ -e "$path" ] || fail "$path is missing after install"
+done
+getent passwd "$pkg" >/dev/null || fail "user $pkg is missing after install"
+getent group "$pkg" >/dev/null || fail "group $pkg is missing after install"
+ok "/opt, /etc, the unit file, the user and the group exist after install"
+
 answered=""
 for _ in $(seq 1 30); do
     if curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1; then answered=1; break; fi
