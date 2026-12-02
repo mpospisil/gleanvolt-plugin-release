@@ -178,7 +178,8 @@ than the moving `@v1` (set `tools-ref` to the same SHA):
 2. `build`, one leg per runtime on its own OS (`win-x64` on windows-latest, `linux-x64` on ubuntu-latest,
    `linux-arm64` on ubuntu-24.04-arm): a self-contained publish (single-file on win-x64, see "winget"), the zip,
    then a smoke start of the binary from the unpacked zip (`packaging/smoke.sh`: no Gleanvolt reachable, GET / must
-   answer 200). Each zip holds one top-level folder named for the runtime only: `win-x64/`, `linux-x64/`,
+   answer 200). On `win-x64` it is started a second time the way winget starts it: through a symbolic link in a
+   `Links` folder, from a third folder (gleanvolt#498; a plugin needs SDK 1.3.3-preview.9 or later to pass). Each zip holds one top-level folder named for the runtime only: `win-x64/`, `linux-x64/`,
    `linux-arm64/`. The Linux legs also build the `.deb` and install, remove and purge it on the runner
    (`packaging/deb-check.sh`).
 3. `image`: `ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>` for linux/amd64 and linux/arm64, after every leg
@@ -406,8 +407,7 @@ ShortDescription: <The SolaX EV charger> plugin for Gleanvolt, the locally hoste
 Description: >-
   Connects Gleanvolt to <the device>. It runs in a terminal window, serves its own page on port <port>, finds
   Gleanvolt on the local network and waits to be accepted under Gleanvolt's Settings → Plugins. It keeps its settings
-  in a data folder in the directory it is started from, so start it from the same folder each time, or pass
-  --DataDirectory=<path>.
+  in a data folder beside the program, wherever it is started from, or wherever --DataDirectory=<path> points.
 Moniker: gleanvolt-plugin-<name>
 Tags:
 - ev-charger

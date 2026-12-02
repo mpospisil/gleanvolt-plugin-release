@@ -67,7 +67,7 @@ jobs:
           sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2
 
   # The reusable release workflow, end to end on a real plugin: SolaX from gleanvolt-chargers@main, with this commit's
-  # packaging scripts. A dry run: three smoke starts, two .debs installed and purged, the image built for both
+  # packaging scripts. A dry run: four smoke starts (one through a winget-style link), two .debs installed and purged, the image built for both
   # platforms, and nothing pushed or released.
   dry-run:
     # A called workflow can never hold more than its caller grants, and GitHub validates the jobs' declared
