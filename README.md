@@ -147,16 +147,24 @@ Pass them with `secrets: inherit`.
 
 1. `test`: `dotnet test <name>/Gleanvolt.Plugin.<project>.slnx -c Release`.
 2. `build`, one leg per runtime on its own OS (`win-x64` on windows-latest, `linux-x64` on ubuntu-latest,
-   `linux-arm64` on ubuntu-24.04-arm): a self-contained publish, the zip, then a smoke start of the binary from the
-   unpacked zip (`packaging/smoke.sh`: no Gleanvolt reachable, GET / must answer 200). The Linux legs also build the
-   `.deb` (`<version>~dev` in a dry run) and install, remove and purge it on the runner (`packaging/deb-check.sh`).
-3. `image`: `ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>` and `:latest` for linux/amd64 and linux/arm64,
-   after every leg passed. A dry run builds both and pushes nothing.
+   `linux-arm64` on ubuntu-24.04-arm): a self-contained publish (single-file on win-x64, see "winget"), the zip,
+   then a smoke start of the binary from the unpacked zip (`packaging/smoke.sh`: no Gleanvolt reachable, GET / must
+   answer 200). Each zip holds one top-level folder named for the runtime only: `win-x64/`, `linux-x64/`,
+   `linux-arm64/`. The Linux legs also build the `.deb` and install, remove and purge it on the runner
+   (`packaging/deb-check.sh`).
+3. `image`: `ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>`, and `:latest` unless the version is a prerelease,
+   for linux/amd64 and linux/arm64, after every leg passed. A dry run builds both and pushes nothing. The image is
+   pushed before the release job runs, so a run that fails there leaves the image tags pushed; re-running pushes the
+   same tags again.
 4. `release` (not in a dry run): checks the five files by exact name, writes `SHA256SUMS`, attests every file and
    runs `gh release create <name>-v<version> --verify-tag` with the title `gleanvolt-plugin-<name> <version>`:
    - `gleanvolt-plugin-<name>-<version>-win-x64.zip`, `-linux-x64.zip`, `-linux-arm64.zip`
-   - `gleanvolt-plugin-<name>_<version>_amd64.deb`, `_arm64.deb`
+   - `gleanvolt-plugin-<name>_<debian version>_amd64.deb`, `_arm64.deb`
    - `SHA256SUMS`
+
+   The `.deb`'s Debian version is the version with its first hyphen turned into a tilde (`1.1.0-rc1` becomes
+   `1.1.0~rc1`), so dpkg sorts a prerelease below its release; a release's is the version unchanged. A dry run adds
+   `~dev` (`1.0.1~dev`), which sorts below the release too.
 
    The notes name the image, the one-line install, the winget command and `<name>/README.md`.
 
@@ -266,7 +274,7 @@ Environment (with sudo, pass it after it: `sudo PLUGIN_VERSION=1.0.2 sh -s solax
 
 | Variable | Meaning |
 | --- | --- |
-| `PLUGIN_VERSION` | Install this version (pin, or roll back) and do not read the release list. |
+| `PLUGIN_VERSION` | Install this version (pin, or roll back) and do not read the release list. A prerelease such as `1.1.0-rc1` is installed from its `1.1.0~rc1` `.deb`. |
 | `PLUGIN_API_URL` | The release list to read, instead of `https://api.github.com/repos/<repo>/releases?per_page=100`. |
 | `PLUGIN_BASE_URL` | Take `SHA256SUMS` and the `.deb` from here, instead of `https://github.com/<repo>/releases/download/<tag>`. |
 | `PLUGIN_DRY_RUN=1` | Print the chosen tag, the `.deb` URL and the checks. Installs nothing and needs no root. |
@@ -283,6 +291,13 @@ version after it is submitted by `winget.yml`.
 does not. It then runs `komac update … --submit`, which copies the previous version's manifest forward with a new
 URL, version and hash. So the shape of the package (a zip holding a portable exe, and which exe) is decided once, by
 this submission, and every release inherits it.
+
+That is why the zip's layout never carries the version. komac copies `NestedInstallerFiles` forward unchanged, so
+the exe's path inside the zip must be the same in every release: the single top-level folder is named for the runtime
+only, and `RelativeFilePath` is `win-x64\Gleanvolt.Plugin.<Project>.exe` for every version. And the win-x64 build is
+single-file: `PortableCommandAlias` starts the exe through a `Links\gleanvolt-plugin-<name>.exe` shim, the .NET
+apphost looks for its companion `.dll` next to the path it was started as, and a split exe+dll build fails there.
+Gleanvolt's own win-x64 build does both for the same reasons.
 
 Prerequisites:
 
@@ -323,8 +338,9 @@ ReleaseDate: '<yyyy-mm-dd>'
 Installers:
 - Architecture: x64
   NestedInstallerFiles:
-  # The zip holds one top-level directory, gleanvolt-plugin-<name>-<version>-win-x64, with the exe inside it.
-  - RelativeFilePath: gleanvolt-plugin-<name>-<version>-win-x64\Gleanvolt.Plugin.<Project>.exe
+  # The zip holds one top-level directory, win-x64, with the single-file exe inside it. No version in this path:
+  # komac carries it forward unchanged to every later version.
+  - RelativeFilePath: win-x64\Gleanvolt.Plugin.<Project>.exe
     PortableCommandAlias: gleanvolt-plugin-<name>
   InstallerUrl: https://github.com/<repo>/releases/download/<name>-v<version>/gleanvolt-plugin-<name>-<version>-win-x64.zip
   InstallerSha256: <SHA256, upper case>
@@ -353,7 +369,8 @@ ShortDescription: <The SolaX EV charger> plugin for Gleanvolt, the locally hoste
 Description: >-
   Connects Gleanvolt to <the device>. It runs in a terminal window, serves its own page on port <port>, finds
   Gleanvolt on the local network and waits to be accepted under Gleanvolt's Settings → Plugins. It keeps its settings
-  in data\ beside the exe.
+  in a data folder in the directory it is started from, so start it from the same folder each time, or pass
+  --DataDirectory=<path>.
 Moniker: gleanvolt-plugin-<name>
 Tags:
 - ev-charger
@@ -374,7 +391,6 @@ car account, for example).
    | File | Field | Where it comes from |
    | --- | --- | --- |
    | all three | `PackageVersion` | the tag without `<name>-v` |
-   | installer | `RelativeFilePath` | the zip's top-level directory, which carries the version |
    | installer | `InstallerUrl` | the release asset's download URL |
    | installer | `InstallerSha256` | the release's own `SHA256SUMS`, upper-cased |
    | installer | `ReleaseDate` | the release's publication date, quoted |

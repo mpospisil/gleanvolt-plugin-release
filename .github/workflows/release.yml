@@ -7,19 +7,20 @@ name: Release a plugin
 #       uses: mpospisil/gleanvolt-plugin-release/.github/workflows/release.yml@v1
 #
 # README.md ("Calling it") has the full caller, the permissions it must grant and the layout the plugin repository
-# must follow. Four jobs, and only the last one makes anything permanent:
+# must follow. Four jobs; only image and release publish anything:
 #
 #   test      the plugin's own solution, before anything gets a version number
 #   build     one leg per runtime, each on the OS it names: a self-contained publish, a smoke start of the binary
 #             from the zip a user downloads, the zip; on the two Linux legs also the .deb, installed, checked,
 #             removed and purged on the runner
-#   image     ghcr.io/<owner>/gleanvolt-plugin-<name>:<version> and :latest, linux/amd64 + linux/arm64, built only
-#             after every leg passed; pushed only when this is not a dry run
+#   image     ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>, and :latest unless the version is a prerelease,
+#             linux/amd64 + linux/arm64, built only after every leg passed; pushed only when this is not a dry run
 #   release   (not in a dry run) the GitHub Release on the tag the owner pushed: three zips, two .debs, SHA256SUMS,
 #             each with a build provenance attestation
 #
-# A tag whose run fails has published nothing, because every publishing step comes after every check, so deleting
-# and re-pushing it is harmless.
+# Every check comes before every publishing step, so a run that fails in test or build has published nothing. The image
+# is pushed before the release job, so a run that fails in release leaves the image tags pushed. That is harmless:
+# re-running the tag's workflow (or deleting and re-pushing the tag) pushes the same tags again and creates the Release.
 
 on:
   workflow_call:
@@ -144,6 +145,10 @@ jobs:
           - rid: win-x64
             os: windows-latest
             exe: .exe
+            # WinGet's PortableCommandAlias runs the exe through a Links\<alias>.exe shim. The .NET apphost looks for
+            # its companion .dll next to the path it was started as, not the real one, so a split exe+dll build looks
+            # in Links\ and fails. Single-file has no companion dll to mislocate. Gleanvolt's win-x64 build does the same.
+            publish_args: -p:PublishSingleFile=true
           - rid: linux-x64
             os: ubuntu-latest
             deb_arch: amd64
@@ -175,18 +180,18 @@ jobs:
           set -euo pipefail
           dotnet publish "${NAME}/src/Gleanvolt.Plugin.${PROJECT}/Gleanvolt.Plugin.${PROJECT}.csproj" \
             -c Release -r "$RID" --self-contained true \
-            -p:Version="${VERSION}" -p:SourceRevisionId="$(git rev-parse HEAD)" -o "publish/$RID"
+            -p:Version="${VERSION}" -p:SourceRevisionId="$(git rev-parse HEAD)" ${{ matrix.publish_args }} -o "publish/$RID"
 
-      # One top-level directory, named for the plugin, version and runtime, so the zip does not unpack over whatever
-      # the user is standing in. The terms and the README travel with it.
+      # One top-level directory, so the zip does not unpack over whatever the user is standing in. It is named for the
+      # runtime only, never the version: winget's manifest points at win-x64\Gleanvolt.Plugin.<project>.exe, and komac
+      # copies that path forward unchanged to every later version. The terms and the README travel with it.
       - name: Stage the zip
         run: |
           set -euo pipefail
-          zipdir="gleanvolt-plugin-${NAME}-${VERSION}-${RID}"
           mkdir -p stage dist
-          cp -a "publish/$RID" "stage/$zipdir"
-          cp LICENSE THIRD-PARTY-NOTICES.md "${NAME}/README.md" "stage/$zipdir/"
-          echo "ZIPDIR=$zipdir" >> "$GITHUB_ENV"
+          cp -a "publish/$RID" "stage/$RID"
+          cp LICENSE THIRD-PARTY-NOTICES.md "${NAME}/README.md" "stage/$RID/"
+          echo "ZIP=gleanvolt-plugin-${NAME}-${VERSION}-${RID}.zip" >> "$GITHUB_ENV"
 
       # `zip` records the Unix permission bits, and the executable bit is the difference between a download that runs
       # and "Permission denied". Windows has no such bit and no `zip`; Compress-Archive is always there.
@@ -195,14 +200,14 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v zip >/dev/null || ! command -v unzip >/dev/null; then sudo apt-get install -y -qq zip unzip; fi
-          (cd stage && zip -qr "../dist/${ZIPDIR}.zip" "$ZIPDIR")
+          (cd stage && zip -qr "../dist/${ZIP}" "$RID")
           ls -l dist
       - name: Zip it (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Compress-Archive -Path "stage/$env:ZIPDIR" -DestinationPath "dist/$env:ZIPDIR.zip"
+          Compress-Archive -Path "stage/$env:RID" -DestinationPath "dist/$env:ZIP"
           Get-ChildItem dist
 
       # From the zip rather than from publish/: what a user downloads is the archive, so the archive is what is
@@ -211,17 +216,17 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          unzip -q "dist/${ZIPDIR}.zip" -d unpacked
-          [ -x "unpacked/$ZIPDIR/Gleanvolt.Plugin.${PROJECT}" ] \
+          unzip -q "dist/${ZIP}" -d unpacked
+          [ -x "unpacked/$RID/Gleanvolt.Plugin.${PROJECT}" ] \
             || { echo "::error::Gleanvolt.Plugin.${PROJECT} is not executable after unzipping"; exit 1; }
       - name: Unpack the zip (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Expand-Archive -Path "dist/$env:ZIPDIR.zip" -DestinationPath unpacked
+        run: Expand-Archive -Path "dist/$env:ZIP" -DestinationPath unpacked
 
       # Pointed at no Gleanvolt and a temporary data directory, it must stay up and answer GET / with 200.
       - name: Smoke start
-        run: .release-tools/packaging/smoke.sh "unpacked/${ZIPDIR}/Gleanvolt.Plugin.${PROJECT}${{ matrix.exe }}" "$PORT"
+        run: .release-tools/packaging/smoke.sh "unpacked/${RID}/Gleanvolt.Plugin.${PROJECT}${{ matrix.exe }}" "$PORT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -302,7 +307,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Both platforms are built in a dry run too; only the push is left out.
+      # Both platforms are built in a dry run too; only the push is left out. A prerelease (a hyphen in the version) gets
+      # only :<version>, so :latest stays on the newest release.
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -317,7 +323,7 @@ jobs:
             SOURCE_REVISION=${{ steps.source.outputs.revision }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}:${{ inputs.version }}
-            ghcr.io/${{ github.repository_owner }}/gleanvolt-plugin-${{ inputs.name }}:latest
+            ${{ !contains(inputs.version, '-') && format('ghcr.io/{0}/gleanvolt-plugin-{1}:latest', github.repository_owner, inputs.name) || '' }}
           cache-from: type=gha,scope=${{ inputs.name }}
           cache-to: ${{ !inputs.dry-run && format('type=gha,mode=max,scope={0}', inputs.name) || '' }}
 
@@ -334,16 +340,7 @@ jobs:
     env:
       TAG: ${{ inputs.name }}-v${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.source-repository || github.repository }}
-          ref: ${{ inputs.source-ref }}
-      - uses: actions/checkout@v4
-        with:
-          repository: mpospisil/gleanvolt-plugin-release
-          ref: ${{ inputs.tools-ref }}
-          path: .release-tools
-
+      # No checkout: the Release is made from the build legs' artifacts alone.
       - uses: actions/download-artifact@v4
         with:
           pattern: zip-*
@@ -360,12 +357,14 @@ jobs:
       - name: Check every expected file arrived
         run: |
           set -euo pipefail
+          # build-deb.sh's Debian version: a prerelease's first hyphen is a tilde (1.1.0-rc1 -> 1.1.0~rc1).
+          DEB_VERSION=${VERSION/-/\~}
           expected=(
             "gleanvolt-plugin-${NAME}-${VERSION}-win-x64.zip"
             "gleanvolt-plugin-${NAME}-${VERSION}-linux-x64.zip"
             "gleanvolt-plugin-${NAME}-${VERSION}-linux-arm64.zip"
-            "gleanvolt-plugin-${NAME}_${VERSION}_amd64.deb"
-            "gleanvolt-plugin-${NAME}_${VERSION}_arm64.deb"
+            "gleanvolt-plugin-${NAME}_${DEB_VERSION}_amd64.deb"
+            "gleanvolt-plugin-${NAME}_${DEB_VERSION}_arm64.deb"
           )
           missing=0
           for f in "${expected[@]}"; do
@@ -405,6 +404,7 @@ jobs:
           set -euo pipefail
           prerelease=()
           case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          deb_version=${VERSION/-/\~}
 
           case "$KIND" in
             charger) what="EV charger plugin" ;;
@@ -434,7 +434,7 @@ jobs:
             echo '```'
             echo
             echo "Or download the \`.deb\` for your machine and install it with apt:"
-            echo "\`sudo apt install ./gleanvolt-plugin-${NAME}_${VERSION}_arm64.deb\` (\`_amd64.deb\` on a PC)."
+            echo "\`sudo apt install ./gleanvolt-plugin-${NAME}_${deb_version}_arm64.deb\` (\`_amd64.deb\` on a PC)."
             echo
             echo "### Windows"
             echo
