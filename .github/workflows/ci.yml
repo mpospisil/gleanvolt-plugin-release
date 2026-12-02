@@ -22,7 +22,8 @@ jobs:
           mapfile -t scripts < <(git ls-files '*.sh')
           if [ "${#scripts[@]}" -gt 0 ]; then shellcheck "${scripts[@]}"; fi
       - name: actionlint
-        run: $RUNNER_TEMP/actionlint .github/workflows/*.yml
+        run: |
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
 
   bats:
     runs-on: ubuntu-latest
