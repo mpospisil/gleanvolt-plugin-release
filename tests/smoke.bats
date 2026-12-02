@@ -1,0 +1,3 @@
+@test "bats runs" {
+  true
+}
