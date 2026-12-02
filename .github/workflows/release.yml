@@ -11,7 +11,7 @@ name: Release a plugin
 #
 #   test      the plugin's own solution, before anything gets a version number
 #   build     one leg per runtime, each on the OS it names: a self-contained publish, a smoke start of the binary
-#             from the zip a user downloads, the zip; on the two Linux legs also the .deb, installed, checked,
+#             from the zip a user downloads (on Windows also through a link, as winget starts it), the zip; on the two Linux legs also the .deb, installed, checked,
 #             removed and purged on the runner
 #   image     ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>, linux/amd64 + linux/arm64, built only after every
 #             leg passed; pushed only when this is not a dry run
@@ -230,6 +230,23 @@ jobs:
       # Pointed at no Gleanvolt and a temporary data directory, it must stay up and answer GET / with 200.
       - name: Smoke start
         run: .release-tools/packaging/smoke.sh "unpacked/${RID}/Gleanvolt.Plugin.${PROJECT}${{ matrix.exe }}" "$PORT"
+
+      # Started the way winget starts it (gleanvolt#498): PortableCommandAlias puts a symbolic link in Links\ and the
+      # owner runs that from wherever their terminal is. Windows then reports the link's directory as the program's,
+      # and a plugin on an SDK before 1.3.3-preview.9 looked for its static-assets manifest there and exited.
+      - name: Link it as winget does (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\Links", "$env:RUNNER_TEMP\elsewhere" | Out-Null
+          $target = Resolve-Path "unpacked\$env:RID\Gleanvolt.Plugin.$env:PROJECT.exe"
+          New-Item -ItemType SymbolicLink -Path "$env:RUNNER_TEMP\Links\gleanvolt-plugin-$env:NAME.exe" -Target $target | Out-Null
+      - name: Smoke start through the link, from another folder (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}/elsewhere
+        run: |
+          "$GITHUB_WORKSPACE/.release-tools/packaging/smoke.sh" \
+            "$(cygpath -u "$RUNNER_TEMP")/Links/gleanvolt-plugin-${NAME}.exe" "$PORT"
 
       - uses: actions/upload-artifact@v4
         with:
