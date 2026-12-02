@@ -43,3 +43,42 @@ jobs:
           nfpm --version
       - name: bats
         run: bats tests/
+
+  deb-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nfpm
+        env:
+          NFPM_VERSION: 2.49.0
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nfpm.tar.gz" \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          mkdir "$RUNNER_TEMP/nfpm"
+          tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/nfpm" nfpm
+          sudo install "$RUNNER_TEMP/nfpm/nfpm" /usr/local/bin/nfpm
+          nfpm --version
+      - name: Build the fixture packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/publish" "$RUNNER_TEMP/out"
+          cp tests/fixture/Gleanvolt.Plugin.Fixture "$RUNNER_TEMP/publish/"
+          for n in fixture fixture2; do
+            packaging/build-deb.sh --publish-dir "$RUNNER_TEMP/publish" --name "$n" --project Fixture \
+              --version 1.0.0 --arch amd64 --port 8123 --kind charger \
+              --docs-dir tests/fixture/docs --out "$RUNNER_TEMP/out"
+          done
+          ls -l "$RUNNER_TEMP/out"
+      - name: Install, remove and purge
+        run: sudo packaging/deb-check.sh "$RUNNER_TEMP/out/gleanvolt-plugin-fixture_1.0.0_amd64.deb" fixture 8123
+      - name: A second package of the same kind replaces the first
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture_1.0.0_amd64.deb"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture2_1.0.0_amd64.deb"
+          systemctl is-active gleanvolt-plugin-fixture2
+          status="$(dpkg -s gleanvolt-plugin-fixture 2>/dev/null | sed -n 's/^Status: //p' || true)"
+          echo "first package status: ${status:-not installed}"
+          [ "$status" != "install ok installed" ]
+          sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2 || true
+          sudo apt-get purge -y gleanvolt-plugin-fixture2
