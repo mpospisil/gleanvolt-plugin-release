@@ -104,7 +104,7 @@ jobs:
       dry-run: ${{ inputs.dry-run || false }}
       # A tag push builds the pushed tag (empty keeps the default), a real dispatch builds the tag it names, and a dry
       # run builds the branch it was started on: the tag only names the plugin and version, so it need not exist.
-      source-ref: ${{ inputs.dry-run && '' || inputs.tag }}
+      source-ref: ${{ !inputs.dry-run && inputs.tag || '' }}
     secrets: inherit
 ```
 
