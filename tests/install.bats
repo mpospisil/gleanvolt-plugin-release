@@ -89,7 +89,11 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$STUBS/$1"; chmod +x "$STUBS/$1"; }
   export STUB_DOCKER="gleanvolt-plugin-huawei"
   run "$REPO_ROOT/install.sh" solax
   [ "$status" -ne 0 ]
-  [[ "$output" == *"gleanvolt-plugin-huawei"* ]]
+  [[ "$output" == *"docker rm -f gleanvolt-plugin-huawei"* ]]
+  # A Docker Gleanvolt's deploy scripts would bring the container back, and the .deb starts unpaired.
+  [[ "$output" == *"GLEANVOLT_PLUGINS"* ]]
+  [[ "$output" == *"EV_CHARGER_HOST"* ]]
+  [[ "$output" == *"Settings -> Plugins"* ]]
   run "$REPO_ROOT/install.sh" --force solax
   [ "$status" -eq 0 ]
 }
@@ -180,4 +184,76 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$STUBS/$1"; chmod +x "$STUBS/$1"; }
   run "$REPO_ROOT/install.sh" solax
   [ "$status" -eq 0 ]
   grep -q 'install -y .*gleanvolt-plugin-solax_1.0.3_arm64.deb' "$WORK/apt-called"
+}
+
+# A release from before the .deb packages: its SHA256SUMS lists only the zips.
+@test "release_without_deb_says_it_predates_debs" {
+  unset PLUGIN_DRY_RUN
+  mkdir -p "$WORK/rel"
+  printf '%s  gleanvolt-plugin-solax-1.0.0-linux-arm64.zip\n' "$(printf '0%.0s' $(seq 64))" >"$WORK/rel/SHA256SUMS"
+  stub id 'echo 0'
+  stub apt-get 'echo called >>"$WORK/apt-called"'
+  export WORK PLUGIN_SYSTEMD_DIR="$WORK"
+  export PLUGIN_BASE_URL="file://$WORK/rel" PLUGIN_VERSION=1.0.0
+  run "$REPO_ROOT/install.sh" solax
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"predates"* ]]
+  [[ "$output" == *"arm64"* ]]
+  [[ "$output" == *"https://github.com/mpospisil/gleanvolt-chargers/blob/main/solax/README.md"* ]]
+  [ ! -e "$WORK/apt-called" ]
+}
+
+# releases_page FILE FIRST COUNT NAME: COUNT non-prerelease releases of NAME, versions FIRST.0.0 upward.
+releases_page() {
+  {
+    printf '['
+    i=0
+    while [ "$i" -lt "$3" ]; do
+      [ "$i" -eq 0 ] || printf ','
+      printf '{"tag_name":"%s-v%d.0.0","prerelease":false,"assets":[]}' "$4" "$(($2 + i))"
+      i=$((i + 1))
+    done
+    printf ']'
+  } >"$1"
+}
+
+# A full first page of other plugins' releases: the plugin's newest is on page two.
+@test "picks_release_from_second_page" {
+  releases_page "$WORK/page1.json" 1 100 huawei
+  releases_page "$WORK/page2.json" 1 3 solax
+  # curl ... -o OUT URL: serve page N of the list from pageN.json, and record each URL.
+  stub curl 'out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) url=$1; shift ;; esac; done
+echo "$url" >>"$WORK/urls"
+n=${url##*page=}; cp "$WORK/page$n.json" "$out"'
+  export WORK
+  PLUGIN_API_URL="https://api.example/releases?per_page=100" run "$REPO_ROOT/install.sh" solax
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Release: solax-v1.0.0"* ]]
+  grep -qx 'https://api.example/releases?per_page=100&page=1' "$WORK/urls"
+  grep -qx 'https://api.example/releases?per_page=100&page=2' "$WORK/urls"
+  [ "$(wc -l <"$WORK/urls")" -eq 2 ]
+}
+
+# A page that is not full is the last: no third page is read when nothing matched.
+@test "stops_at_a_short_page" {
+  releases_page "$WORK/page1.json" 1 100 huawei
+  releases_page "$WORK/page2.json" 1 3 huawei
+  stub curl 'out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) url=$1; shift ;; esac; done
+echo "$url" >>"$WORK/urls"
+n=${url##*page=}; cp "$WORK/page$n.json" "$out"'
+  export WORK
+  PLUGIN_API_URL="https://api.example/releases?per_page=100" run "$REPO_ROOT/install.sh" solax
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no release of 'solax'"* ]]
+  [ "$(wc -l <"$WORK/urls")" -eq 2 ]
+}
+
+# foo must not take foo-vision's release: a digit has to follow <name>-v.
+@test "prefix_needs_digit_after_v" {
+  printf '[{"tag_name":"foo-vision-v2.0.0","prerelease":false},{"tag_name":"foo-v1.2.3","prerelease":false}]' \
+    >"$WORK/releases.json"
+  PLUGIN_API_URL="file://$WORK/releases.json" run "$REPO_ROOT/install.sh" --repo someone/plugs foo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Release: foo-v1.2.3"* ]]
+  [[ "$output" != *"vision"* ]]
 }

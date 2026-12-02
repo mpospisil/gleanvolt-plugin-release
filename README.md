@@ -29,6 +29,14 @@ A plugin repository's `.github/workflows/release.yml` reads its own `plugins.jso
 with `dry-run` builds and checks everything and publishes nothing; it builds the branch it is dispatched on, and the
 tag only names the plugin and version, so the tag need not exist yet.
 
+A dispatch without `dry-run` builds the tag it names again. That only finishes when the tag's earlier run failed
+before its Release existed: `gh release create` refuses a tag that already has one. If the Release exists, delete the
+Release (not the tag) first, then re-run.
+
+This is the caller in the owner's own plugin repositories (gleanvolt-chargers, gleanvolt-cars, gleanvolt-feeds),
+which trust this repository and so call `@v1` with `secrets: inherit`. Any other repository should pin a commit and
+pass only the two secrets; see "Secrets".
+
 ```yaml
 name: Release
 
@@ -138,7 +146,26 @@ checks this before the run starts, so a dry-run caller needs all four too.
 
 ### Secrets
 
-Pass them with `secrets: inherit`.
+The owner's own callers above pass them with `secrets: inherit`. A plugin repository that is not the owner's should
+not hand its every secret to a workflow it does not control: pass the two by name, and call a full commit SHA rather
+than the moving `@v1` (set `tools-ref` to the same SHA):
+
+```yaml
+    uses: mpospisil/gleanvolt-plugin-release/.github/workflows/release.yml@<commit sha> # v1.x.y
+    with:
+      # ... as above, plus:
+      tools-ref: <commit sha>
+    secrets:
+      RELEASE_TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}
+```
+
+```yaml
+    uses: mpospisil/gleanvolt-plugin-release/.github/workflows/winget.yml@<commit sha> # v1.x.y
+    with:
+      # ... as above
+    secrets:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+```
 
 | Secret | Needed by | Meaning |
 | --- | --- | --- |
@@ -154,10 +181,9 @@ Pass them with `secrets: inherit`.
    answer 200). Each zip holds one top-level folder named for the runtime only: `win-x64/`, `linux-x64/`,
    `linux-arm64/`. The Linux legs also build the `.deb` and install, remove and purge it on the runner
    (`packaging/deb-check.sh`).
-3. `image`: `ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>`, and `:latest` unless the version is a prerelease,
-   for linux/amd64 and linux/arm64, after every leg passed. A dry run builds both and pushes nothing. The image is
-   pushed before the release job runs, so a run that fails there leaves the image tags pushed; re-running pushes the
-   same tags again.
+3. `image`: `ghcr.io/<owner>/gleanvolt-plugin-<name>:<version>` for linux/amd64 and linux/arm64, after every leg
+   passed. A dry run builds both and pushes nothing. The image is pushed before the release job runs, so a run that
+   fails there leaves only `:<version>` pushed and `:latest` where it was; re-running pushes the same tag again.
 4. `release` (not in a dry run): checks the five files by exact name, writes `SHA256SUMS`, attests every file and
    runs `gh release create <name>-v<version> --verify-tag` with the title `gleanvolt-plugin-<name> <version>`:
    - `gleanvolt-plugin-<name>-<version>-win-x64.zip`, `-linux-x64.zip`, `-linux-arm64.zip`
@@ -168,12 +194,18 @@ Pass them with `secrets: inherit`.
    `1.1.0~rc1`), so dpkg sorts a prerelease below its release; a release's is the version unchanged. A dry run adds
    `~dev` (`1.0.1~dev`), which sorts below the release too.
 
-   The notes name the image, the one-line install, the winget command and `<name>/README.md`.
+   The notes name the image, the one-line install, the winget command, `<name>/README.md` and how to verify a
+   download's attestation. The attestation is signed by this repository's workflow, so `gh attestation verify` needs
+   `--signer-repo mpospisil/gleanvolt-plugin-release` beside `--repo <plugin repo>`.
+5. `latest` (not in a dry run, not for a prerelease): once the Release exists, points `:latest` at `:<version>` with
+   `docker buildx imagetools create`, so `:latest` never names a version that has no Release.
 
 ### The winget caller
 
 `.github/workflows/winget.yml` in the plugin repository submits a released version to winget, for a plugin whose
-`plugins.json` row has `"winget": true` (after its first manual submission, see "winget" below):
+`plugins.json` row has `"winget": true` (after its first manual submission, see "winget" below). The winget version is
+the tag without `<name>-v`. This is the owner's own caller; another repository pins a commit and passes
+`WINGET_TOKEN` by name (see "Secrets"):
 
 ```yaml
 name: Publish to WinGet
@@ -261,14 +293,17 @@ install.sh [--repo owner/repo] [--port N] [--force] NAME
 - `--force` skips the Docker and port checks below.
 
 It runs as root on Debian, Ubuntu or Raspberry Pi OS (64-bit, systemd). It picks the first release tagged
-`<name>-v*` that is not a prerelease, downloads the `.deb` for the machine's architecture, verifies it against
-`SHA256SUMS`, and runs `apt-get install -y ./<file>`. Apt resolves the dependencies, and a plugin of the same kind
+`<name>-v<digit>…` that is not a prerelease (so `foo` never takes `foo-vision-v2`), reading up to ten pages of 100
+releases, downloads the `.deb` for the machine's architecture, verifies it against
+`SHA256SUMS` (a release from before the plugin had `.deb` packages is refused with a pointer to its README), and runs `apt-get install -y ./<file>`. Apt resolves the dependencies, and a plugin of the same kind
 that is installed is replaced (the installer says so first). Running it again is the upgrade.
 
 Before installing it refuses if:
 
 - a Docker container `gleanvolt-plugin-<n>` is running for the same kind of plugin, including this plugin's own
-  name (a feed or an unknown-kind plugin is blocked only by its own name), or
+  name (a feed or an unknown-kind plugin is blocked only by its own name). The refusal also says that on a Docker
+  Gleanvolt the deploy scripts start that container again unless it is removed from `GLEANVOLT_PLUGINS` (and, for a
+  charger, `EV_CHARGER_HOST` is cleared), and that the `.deb` plugin is accepted and set up again from scratch; or
 - the plugin's port is already listening. This is skipped when `gleanvolt-plugin-<name>` is already installed,
   because its own service holds the port.
 
@@ -277,7 +312,7 @@ Environment (with sudo, pass it after it: `sudo PLUGIN_VERSION=1.0.2 sh -s solax
 | Variable | Meaning |
 | --- | --- |
 | `PLUGIN_VERSION` | Install this version (pin, or roll back) and do not read the release list. A prerelease such as `1.1.0-rc1` is installed from its `1.1.0~rc1` `.deb`. |
-| `PLUGIN_API_URL` | The release list to read, instead of `https://api.github.com/repos/<repo>/releases?per_page=100`. |
+| `PLUGIN_API_URL` | The release list to read, instead of `https://api.github.com/repos/<repo>/releases?per_page=100`. `&page=N` is appended. |
 | `PLUGIN_BASE_URL` | Take `SHA256SUMS` and the `.deb` from here, instead of `https://github.com/<repo>/releases/download/<tag>`. |
 | `PLUGIN_DRY_RUN=1` | Print the chosen tag, the `.deb` URL and the checks. Installs nothing and needs no root. |
 

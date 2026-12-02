@@ -18,7 +18,7 @@
 #
 #   PLUGIN_VERSION=1.0.2  install that release instead of the newest -- to pin, or to roll back
 #   PLUGIN_API_URL=url    the release list to read, instead of
-#                         https://api.github.com/repos/<repo>/releases?per_page=100
+#                         https://api.github.com/repos/<repo>/releases?per_page=100 (&page=N is added)
 #   PLUGIN_BASE_URL=url   take SHA256SUMS and the .deb from this URL instead of
 #                         https://github.com/<repo>/releases/download/<tag>
 #   PLUGIN_DRY_RUN=1      print the release, the .deb URL and the checks; install nothing
@@ -136,9 +136,22 @@ On a Raspberry Pi 3B or newer, reinstall with Raspberry Pi OS (64-bit) from Rasp
         tag="$name-v$version"
     else
         api=${PLUGIN_API_URL:-https://api.github.com/repos/$repo/releases?per_page=100}
+        case "$api" in
+            *\?*) sep='&' ;;
+            *) sep='?' ;;
+        esac
         say "Reading the releases of $repo"
-        fetch "$api" "$work/releases.json" || fail "could not read the releases from $api"
-        tag=$(newest_tag "$name" <"$work/releases.json")
+        # A repository with several plugins can have more than 100 releases since this plugin's newest one, so read
+        # page after page until a match, a page that is not full (the last one), or ten pages.
+        tag=""
+        page=1
+        while [ "$page" -le 10 ]; do
+            fetch "${api}${sep}page=$page" "$work/releases.json" || fail "could not read the releases from $api"
+            tag=$(newest_tag "$name" <"$work/releases.json")
+            [ -z "$tag" ] || break
+            [ "$(grep -o '"tag_name"' "$work/releases.json" | wc -l)" -ge 100 ] || break
+            page=$((page + 1))
+        done
         [ -n "$tag" ] || fail "$repo has no release of '$name' (no tag ${name}-v<version> that is not a prerelease)."
         version=${tag#"$name-v"}
     fi
@@ -171,7 +184,11 @@ On a Raspberry Pi 3B or newer, reinstall with Raspberry Pi OS (64-bit) from Rasp
             for n in $siblings; do
                 if printf '%s\n' "$running" | grep -qx "gleanvolt-plugin-$n"; then
                     fail "the Docker container gleanvolt-plugin-$n is running, and it would fight this plugin over the same device.
-Stop and remove it first (docker rm -f gleanvolt-plugin-$n), or go on anyway with --force."
+Stop and remove it first (docker rm -f gleanvolt-plugin-$n), or go on anyway with --force.
+If Gleanvolt itself runs in Docker, its deploy scripts start that container again: first remove $n from
+GLEANVOLT_PLUGINS (and, for a charger, clear EV_CHARGER_HOST) in Gleanvolt's .env.
+The .deb plugin starts from scratch: accept it again under Gleanvolt's Settings -> Plugins and enter its settings
+again on its own page."
                 fi
             done
             say "Docker: no same-kind plugin container is running"
@@ -208,8 +225,13 @@ Or go on anyway with --force."
         || fail "could not download SHA256SUMS from $base -- is $tag a released version?"
 
     line=$(grep -E "[[:space:]]\*?${package}\$" "$work/SHA256SUMS" || true)
-    if [ -z "$line" ] || [ "$(printf '%s\n' "$line" | wc -l)" -ne 1 ]; then
-        fail "the release at $base has no single $package."
+    if [ -z "$line" ]; then
+        fail "the release $tag has no $package. It predates this plugin's .deb packages, or has none for $arch.
+Install a newer release, or see the plugin's README for the other ways to run it:
+  https://github.com/$repo/blob/main/$name/README.md"
+    fi
+    if [ "$(printf '%s\n' "$line" | wc -l)" -ne 1 ]; then
+        fail "the release at $base lists $package more than once in SHA256SUMS."
     fi
 
     fetch "$base/$package" "$work/$package" || fail "could not download $base/$package"
@@ -269,8 +291,9 @@ is_installed() {
     [ "$(dpkg-query -W -f='${Status}' "gleanvolt-plugin-$1" 2>/dev/null || true)" = "install ok installed" ]
 }
 
-# newest_tag NAME < releases.json: the first tag of the form NAME-v* that is not a prerelease. GitHub
-# lists newest first, and a release object has tag_name before prerelease; its assets have neither.
+# newest_tag NAME < releases.json: the first tag of the form NAME-v<digit>* that is not a prerelease. The digit
+# keeps foo from taking foo-vision-v2. GitHub lists newest first, and a release object has tag_name before
+# prerelease; its assets have neither.
 # No jq on a clean Pi, so the JSON is cut at every , { } [ ] -- it then reads as one "key":value per
 # line, whether it came pretty-printed or on a single line.
 newest_tag() {
@@ -282,7 +305,7 @@ newest_tag() {
             next
         }
         /^[[:space:]]*"prerelease"[[:space:]]*:/ {
-            if ($0 ~ /false/ && tag != "" && index(tag, prefix) == 1) { print tag; exit }
+            if ($0 ~ /false/ && index(tag, prefix) == 1 && substr(tag, length(prefix) + 1, 1) ~ /[0-9]/) { print tag; exit }
             tag = ""
         }'
 }
