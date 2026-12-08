@@ -2,7 +2,7 @@
 # Build the .deb for one Gleanvolt plugin from its publish output.
 #
 #   build-deb.sh --publish-dir DIR --name N --project P --version V --arch amd64|arm64 --port PORT \
-#       --kind charger|car|feed --docs-dir DIR --out DIR [--maintainer M] [--homepage URL] [--license L]
+#       --kind charger|inverter|car|feed --docs-dir DIR --out DIR [--maintainer M] [--homepage URL] [--license L]
 #
 # Writes $OUT/gleanvolt-plugin-N_V_ARCH.deb and prints its path. DOCS_DIR holds LICENSE,
 # THIRD-PARTY-NOTICES.md and README.md.
@@ -47,9 +47,10 @@ PLUGIN_VERSION=${PLUGIN_VERSION/-/\~}
 case "$PLUGIN_ARCH" in amd64 | arm64) ;; *) die "--arch must be amd64 or arm64" ;; esac
 case "$PLUGIN_KIND" in
     charger) PLUGIN_DESCRIPTION="EV charger plugin for Gleanvolt" ;;
+    inverter) PLUGIN_DESCRIPTION="Inverter plugin for Gleanvolt" ;;
     car) PLUGIN_DESCRIPTION="Car plugin for Gleanvolt" ;;
     feed) PLUGIN_DESCRIPTION="Data feed plugin for Gleanvolt" ;;
-    *) die "--kind must be charger, car or feed" ;;
+    *) die "--kind must be charger, inverter, car or feed" ;;
 esac
 [ -d "$PUBLISH_DIR" ] || die "no such publish dir: $PUBLISH_DIR"
 for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do

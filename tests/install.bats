@@ -98,6 +98,28 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$STUBS/$1"; chmod +x "$STUBS/$1"; }
   [ "$status" -eq 0 ]
 }
 
+@test "inverter_plugins_are_built_in" {
+  for name in solax-inverter huawei-inverter; do
+    PLUGIN_API_URL="file://$WORK/does-not-exist" PLUGIN_VERSION=1.0.0 run "$REPO_ROOT/install.sh" "$name"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"mpospisil/gleanvolt-inverters/releases/download/$name-v1.0.0/gleanvolt-plugin-${name}_1.0.0_arm64.deb"* ]]
+  done
+}
+
+@test "refuses_same_kind_inverter_container" {
+  export STUB_DOCKER="gleanvolt-plugin-huawei-inverter"
+  PLUGIN_API_URL="file://$WORK/does-not-exist" PLUGIN_VERSION=1.0.0 run "$REPO_ROOT/install.sh" solax-inverter
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker rm -f gleanvolt-plugin-huawei-inverter"* ]]
+  [[ "$output" == *"GLEANVOLT_PLUGINS"* ]]
+}
+
+@test "a_charger_container_does_not_block_an_inverter" {
+  export STUB_DOCKER="gleanvolt-plugin-solax"
+  PLUGIN_API_URL="file://$WORK/does-not-exist" PLUGIN_VERSION=1.0.0 run "$REPO_ROOT/install.sh" solax-inverter
+  [ "$status" -eq 0 ]
+}
+
 @test "own_name_container_blocks" {
   export STUB_DOCKER="gleanvolt-plugin-solax"
   run "$REPO_ROOT/install.sh" solax

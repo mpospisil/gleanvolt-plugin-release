@@ -51,6 +51,11 @@ jobs:
               --version 1.0.0 --arch amd64 --port 8123 --kind charger \
               --docs-dir tests/fixture/docs --out "$RUNNER_TEMP/out"
           done
+          for n in fixture-inverter fixture-inverter2; do
+            packaging/build-deb.sh --publish-dir "$RUNNER_TEMP/publish" --name "$n" --project Fixture \
+              --version 1.0.0 --arch amd64 --port 8124 --kind inverter \
+              --docs-dir tests/fixture/docs --out "$RUNNER_TEMP/out"
+          done
           ls -l "$RUNNER_TEMP/out"
       - name: Install, remove and purge
         run: sudo packaging/deb-check.sh "$RUNNER_TEMP/out/gleanvolt-plugin-fixture_1.0.0_amd64.deb" fixture 8123
@@ -65,6 +70,19 @@ jobs:
           echo "first package status: ${status:-not installed}"
           [ "$status" != "install ok installed" ]
           sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture2
+      - name: A second inverter package replaces the first, and leaves a charger alone
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture_1.0.0_amd64.deb"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture-inverter_1.0.0_amd64.deb"
+          sudo apt-get install -y "$out/gleanvolt-plugin-fixture-inverter2_1.0.0_amd64.deb"
+          systemctl is-active gleanvolt-plugin-fixture-inverter2
+          systemctl is-active gleanvolt-plugin-fixture
+          status="$(dpkg -s gleanvolt-plugin-fixture-inverter 2>/dev/null | sed -n 's/^Status: //p' || true)"
+          echo "first inverter package status: ${status:-not installed}"
+          [ "$status" != "install ok installed" ]
+          sudo apt-get purge -y gleanvolt-plugin-fixture gleanvolt-plugin-fixture-inverter gleanvolt-plugin-fixture-inverter2
 
   # The reusable release workflow, end to end on a real plugin: SolaX from gleanvolt-chargers@main, with this commit's
   # packaging scripts. A dry run: four smoke starts (one through a winget-style link), two .debs installed and purged, the image built for both

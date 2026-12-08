@@ -59,6 +59,27 @@ deb() { echo "$WORK/out/gleanvolt-plugin-fixture_${VERSION:-1.2.3}_amd64.deb"; }
   done
 }
 
+@test "inverter_deb_provides_and_conflicts" {
+  KIND=inverter run build
+  [ "$status" -eq 0 ]
+  for f in Provides Conflicts Replaces; do
+    [ "$(dpkg-deb -f "$(deb)" $f)" = "gleanvolt-inverter-plugin" ]
+  done
+  [[ "$(dpkg-deb -f "$(deb)" Description)" == *"Inverter plugin for Gleanvolt"* ]]
+}
+
+# The inverter plugins are named for what they drive, beside the charger plugins of the same make: solax-inverter.
+@test "hyphenated_name_builds" {
+  run "$REPO_ROOT/packaging/build-deb.sh" --publish-dir "$WORK/publish" --name solax-inverter --project Fixture \
+    --version 1.0.0 --arch amd64 --port 8107 --kind inverter \
+    --docs-dir "$REPO_ROOT/tests/fixture/docs" --out "$WORK/out"
+  [ "$status" -eq 0 ]
+  f="$WORK/out/gleanvolt-plugin-solax-inverter_1.0.0_amd64.deb"
+  [ -f "$f" ]
+  [ "$(dpkg-deb -f "$f" Package)" = "gleanvolt-plugin-solax-inverter" ]
+  dpkg-deb -c "$f" | grep -q "gleanvolt-plugin-solax-inverter.service"
+}
+
 @test "feed_deb_has_no_conflicts" {
   KIND=feed run build
   [ "$status" -eq 0 ]
