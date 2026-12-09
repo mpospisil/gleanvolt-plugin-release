@@ -52,6 +52,10 @@ case "$PLUGIN_KIND" in
     feed) PLUGIN_DESCRIPTION="Data feed plugin for Gleanvolt" ;;
     *) die "--kind must be charger, inverter, car or feed" ;;
 esac
+# The package's name is its system user and group too, and groupadd refuses one over 32 characters: refuse it
+# here, before it builds a package that fails to install.
+account="gleanvolt-plugin-$PLUGIN_NAME"
+[ "${#account}" -le 32 ] || die "$account is ${#account} characters; its system user and group allow 32 at most"
 [ -d "$PUBLISH_DIR" ] || die "no such publish dir: $PUBLISH_DIR"
 for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do
     [ -f "$DOCS_DIR/$f" ] || die "$DOCS_DIR/$f is missing"

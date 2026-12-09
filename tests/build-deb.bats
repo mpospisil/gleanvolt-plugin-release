@@ -80,6 +80,24 @@ deb() { echo "$WORK/out/gleanvolt-plugin-fixture_${VERSION:-1.2.3}_amd64.deb"; }
   dpkg-deb -c "$f" | grep -q "gleanvolt-plugin-solax-inverter.service"
 }
 
+# The package name is also its system user and group, and groupadd refuses a name over 32 characters: such a
+# package would build, then fail to install. huawei-inverter makes exactly 32.
+@test "longest_name_that_installs_builds" {
+  run "$REPO_ROOT/packaging/build-deb.sh" --publish-dir "$WORK/publish" --name huawei-inverter --project Fixture \
+    --version 1.0.0 --arch amd64 --port 8108 --kind inverter \
+    --docs-dir "$REPO_ROOT/tests/fixture/docs" --out "$WORK/out"
+  [ "$status" -eq 0 ]
+}
+
+@test "name_too_long_for_its_account_is_refused" {
+  run "$REPO_ROOT/packaging/build-deb.sh" --publish-dir "$WORK/publish" --name fixture-inverter --project Fixture \
+    --version 1.0.0 --arch amd64 --port 8124 --kind inverter \
+    --docs-dir "$REPO_ROOT/tests/fixture/docs" --out "$WORK/out"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"gleanvolt-plugin-fixture-inverter"*"32"* ]]
+  [ -z "$(ls "$WORK/out")" ]
+}
+
 @test "feed_deb_has_no_conflicts" {
   KIND=feed run build
   [ "$status" -eq 0 ]
