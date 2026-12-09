@@ -44,7 +44,7 @@ on:
         type: string
         required: true
       kind:
-        description: 'charger, car or feed. One plugin of a kind runs at a time, except feeds.'
+        description: 'charger, inverter, car or feed. One plugin of a kind runs at a time, except feeds.'
         type: string
         required: true
       port:
@@ -115,10 +115,10 @@ jobs:
         run: |
           set -euo pipefail
           bad=0
-          [[ "$NAME" =~ ^[a-z0-9]+$ ]] || { echo "::error::name '$NAME' must be lower-case letters and digits"; bad=1; }
+          [[ "$NAME" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "::error::name '$NAME' must be lower-case letters and digits, words joined by single hyphens"; bad=1; }
           [[ "$PROJECT" =~ ^[A-Za-z0-9]+$ ]] || { echo "::error::project '$PROJECT' must be letters and digits"; bad=1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::version '$VERSION' is not x.y.z[-pre]"; bad=1; }
-          case "$KIND" in charger | car | feed) ;; *) echo "::error::kind '$KIND' must be charger, car or feed"; bad=1 ;; esac
+          case "$KIND" in charger | inverter | car | feed) ;; *) echo "::error::kind '$KIND' must be charger, inverter, car or feed"; bad=1 ;; esac
           exit "$bad"
 
       - uses: actions/checkout@v4
@@ -429,12 +429,13 @@ jobs:
 
           case "$KIND" in
             charger) what="EV charger plugin" ;;
+            inverter) what="inverter plugin" ;;
             car) what="car plugin" ;;
             *) what="data feed plugin" ;;
           esac
           # install.sh knows the official plugins' repositories; any other needs --repo.
           case "$SOURCE_REPOSITORY" in
-            mpospisil/gleanvolt-chargers | mpospisil/gleanvolt-cars | mpospisil/gleanvolt-feeds) install_args="$NAME" ;;
+            mpospisil/gleanvolt-chargers | mpospisil/gleanvolt-inverters | mpospisil/gleanvolt-cars | mpospisil/gleanvolt-feeds) install_args="$NAME" ;;
             *) install_args="-- --repo $SOURCE_REPOSITORY $NAME" ;;
           esac
           readme="${SERVER_URL}/${SOURCE_REPOSITORY}/blob/${TAG}/${NAME}/README.md"

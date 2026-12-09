@@ -10,7 +10,8 @@
 #   install.sh [--repo owner/repo] [--port N] [--force] NAME
 #
 #   --repo owner/repo  take releases from this repository. Needed for a plugin that is not one of the
-#                      built-in ones (solax, huawei, goe, shelly, volkswagen, skoda, vwgroup, openweather).
+#                      built-in ones (solax, huawei, goe, shelly, solax-inverter, huawei-inverter, volkswagen, skoda,
+#                      vwgroup, openweather).
 #   --port N           the port the plugin listens on, checked to be free. Built-in plugins know theirs.
 #   --force            go on although another plugin of the same kind runs in Docker or the port is taken.
 #
@@ -265,6 +266,8 @@ solax mpospisil/gleanvolt-chargers charger 8098
 huawei mpospisil/gleanvolt-chargers charger 8099
 goe mpospisil/gleanvolt-chargers charger 8100
 shelly mpospisil/gleanvolt-chargers charger 8097
+solax-inverter mpospisil/gleanvolt-inverters inverter 8107
+huawei-inverter mpospisil/gleanvolt-inverters inverter 8108
 volkswagen mpospisil/gleanvolt-cars car 8095
 skoda mpospisil/gleanvolt-cars car 8101
 vwgroup mpospisil/gleanvolt-cars car 8102

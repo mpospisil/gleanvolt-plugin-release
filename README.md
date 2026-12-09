@@ -123,12 +123,12 @@ jobs:
 
 | Input | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | yes | | The plugin in lower case: its folder, package, image, service and tag prefix. |
+| `name` | yes | | The plugin in lower case, words joined by hyphens (`solax-inverter`): its folder, package, image, service and tag prefix. |
 | `project` | yes | | `Solax` for `<name>/src/Gleanvolt.Plugin.Solax/`; also the winget id suffix. |
 | `section` | yes | | Its configuration section, the Dockerfile's `SECTION`. |
 | `port` | yes | | The page's port (a number): image, systemd unit, smoke start. |
 | `version` | yes | | From the tag. A hyphen (`1.1.0-rc1`) makes the Release a prerelease. |
-| `kind` | yes | | `charger`, `car` or `feed`. One charger and one car plugin at a time; feeds side by side. |
+| `kind` | yes | | `charger`, `inverter`, `car` or `feed`. One charger, one inverter and one car plugin at a time; feeds side by side. |
 | `dry-run` | | `false` | Build and check everything; push no image, create no Release. |
 | `winget-id-prefix` | | `MartinPospisil.Gleanvolt.Plugin.` | Followed by `project`, the winget id named in the notes. |
 | `maintainer` | | `Martin Pospisil <mpospisil@users.noreply.github.com>` | The `.deb`'s Maintainer. |
@@ -286,8 +286,9 @@ curl -fsSL https://github.com/mpospisil/gleanvolt-plugin-release/releases/latest
 install.sh [--repo owner/repo] [--port N] [--force] NAME
 ```
 
-- `NAME` is a built-in plugin: `solax`, `huawei`, `goe`, `shelly` (gleanvolt-chargers), `volkswagen`, `skoda`,
-  `vwgroup` (gleanvolt-cars) or `openweather` (gleanvolt-feeds). It knows their repository, kind and port.
+- `NAME` is a built-in plugin: `solax`, `huawei`, `goe`, `shelly` (gleanvolt-chargers), `solax-inverter`,
+  `huawei-inverter` (gleanvolt-inverters), `volkswagen`, `skoda`, `vwgroup` (gleanvolt-cars) or `openweather`
+  (gleanvolt-feeds). It knows their repository, kind and port.
 - `--repo owner/repo` takes releases from another repository. It is required for a plugin that is not built in;
   the port is then only checked when `--port` is given.
 - `--port N` is the port to check, overriding the built-in one.
