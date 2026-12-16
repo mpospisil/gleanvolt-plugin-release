@@ -106,6 +106,14 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$STUBS/$1"; chmod +x "$STUBS/$1"; }
   done
 }
 
+@test "grid_price_plugins_are_built_in" {
+  for name in spotovky pvpc; do
+    PLUGIN_API_URL="file://$WORK/does-not-exist" PLUGIN_VERSION=1.0.0 run "$REPO_ROOT/install.sh" "$name"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"mpospisil/gleanvolt-feeds/releases/download/$name-v1.0.0/gleanvolt-plugin-${name}_1.0.0_arm64.deb"* ]]
+  done
+}
+
 @test "refuses_same_kind_inverter_container" {
   export STUB_DOCKER="gleanvolt-plugin-huawei-inverter"
   PLUGIN_API_URL="file://$WORK/does-not-exist" PLUGIN_VERSION=1.0.0 run "$REPO_ROOT/install.sh" solax-inverter

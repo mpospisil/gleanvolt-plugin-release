@@ -287,8 +287,8 @@ install.sh [--repo owner/repo] [--port N] [--force] NAME
 ```
 
 - `NAME` is a built-in plugin: `solax`, `huawei`, `goe`, `shelly` (gleanvolt-chargers), `solax-inverter`,
-  `huawei-inverter` (gleanvolt-inverters), `volkswagen`, `skoda`, `vwgroup` (gleanvolt-cars) or `openweather`
-  (gleanvolt-feeds). It knows their repository, kind and port.
+  `huawei-inverter` (gleanvolt-inverters), `volkswagen`, `skoda`, `vwgroup` (gleanvolt-cars) or `openweather`,
+  `spotovky`, `pvpc` (gleanvolt-feeds). It knows their repository, kind and port.
 - `--repo owner/repo` takes releases from another repository. It is required for a plugin that is not built in;
   the port is then only checked when `--port` is given.
 - `--port N` is the port to check, overriding the built-in one.

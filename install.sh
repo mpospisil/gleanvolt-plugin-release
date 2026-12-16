@@ -272,6 +272,8 @@ volkswagen mpospisil/gleanvolt-cars car 8095
 skoda mpospisil/gleanvolt-cars car 8101
 vwgroup mpospisil/gleanvolt-cars car 8102
 openweather mpospisil/gleanvolt-feeds feed 8096
+spotovky mpospisil/gleanvolt-feeds feed 8106
+pvpc mpospisil/gleanvolt-feeds feed 8110
 TABLE
 }
 
